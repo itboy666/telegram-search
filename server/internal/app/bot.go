@@ -318,12 +318,11 @@ func compactTitle(s string, width int) string {
 }
 func (a *App) renderSearch(s, result Row) Row {
 	typ := str(s["type"])
-	label := botSearchTypeLabel(typ)
 	heading := "发现资源"
 	if str(s["query"]) != "" {
 		heading = "搜索：" + str(s["query"])
 	}
-	text := a.iconHTML("search") + " <b>" + escape(heading) + "</b>\n" + label + "\n\n"
+	text := a.iconHTML("search") + " <b>" + escape(heading) + "</b>\n\n"
 	ads, _ := a.LiveAdsSeed(str(s["query"]), str(s["id"]))
 	for _, kind := range []string{"search_top", "keyword", "brand"} {
 		if ad := object(ads[kind]); len(ad) > 0 {
@@ -358,9 +357,6 @@ func (a *App) renderSearch(s, result Row) Row {
 	text += "\n共 " + str(result["total"]) + " 条结果，当前第 " + str(s["page"]) + " 页，共 " + str(pages) + " 页"
 	if result["window_total"] != nil && integer(result["window_total"]) < integer(result["total"]) {
 		text += "\n本次随机展示 " + str(result["window_total"]) + " 条，可重新搜索换一组。"
-	}
-	if integer(s["chat_id"]) < 0 {
-		text += "\n仅搜索者本人可操作下方按钮"
 	}
 	if pages > 100 {
 		text += "\n可浏览前 100 页，更多结果请细化关键词。"

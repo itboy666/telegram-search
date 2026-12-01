@@ -187,8 +187,11 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				t.Fatal("search reply has no filter buttons")
 			}
 			firstRow := array(keyboard[0])
-			if len(firstRow) != 5 || !strings.Contains(str(payload["text"]), "\n全部\n") {
-				t.Fatal("default search must show all resource types and five first-row buttons")
+			if len(firstRow) != 5 {
+				t.Fatal("default search must show five first-row filter buttons")
+			}
+			if !strings.Contains(str(payload["text"]), "</b>\n\n") || strings.Contains(str(payload["text"]), "仅搜索者本人可操作下方按钮") {
+				t.Fatal("search results must omit the standalone category label and ownership hint")
 			}
 			foundPost, foundAll := false, false
 			labels := []string{"全部", "群组", "频道", "帖子", "更多筛选"}
