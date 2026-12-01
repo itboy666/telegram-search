@@ -209,7 +209,7 @@ func botSearchTypeLabel(typ string) string {
 	case botSearchPosts:
 		return "帖子"
 	case "":
-		return "全部类型"
+		return "全部"
 	default:
 		return str(ResourceTypes[typ])
 	}
@@ -217,11 +217,8 @@ func botSearchTypeLabel(typ string) string {
 
 func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error {
 	keyword = strings.TrimSpace(keyword)
-	// Only new bot searches adopt this default. Existing empty-type sessions
-	// retain their original all-resource snapshots, as do website/API queries.
-	if typ == "" {
-		typ = botSearchCommunities
-	}
+	// An empty type searches all resource types, including Telegram posts.
+	// Explicit filters keep their own result snapshots for pagination.
 	if len([]rune(keyword)) > 120 {
 		return &DomainError{Status: 422, Message: "搜索关键词最多 120 字。"}
 	}
@@ -377,7 +374,7 @@ func (a *App) renderSearch(s, result Row) Row {
 		case botSearchPosts:
 			icon = "article"
 		case "":
-			label = "全部"
+			icon = "search"
 		}
 		b := Row{"text": label, "callback_data": data("t" + t)}
 		if typ == t {
@@ -390,24 +387,24 @@ func (a *App) renderSearch(s, result Row) Row {
 	if expanded {
 		expandText, action = "收起筛选", "f0"
 	}
-	buttons := [][]Row{{typeButton(botSearchCommunities), typeButton("group"), typeButton("channel"), typeButton(botSearchPosts), a.iconButton("plus", Row{"text": expandText, "callback_data": data(action)})}}
+	buttons := [][]Row{{typeButton(""), typeButton("group"), typeButton("channel"), typeButton(botSearchPosts), a.iconButton("plus", Row{"text": expandText, "callback_data": data(action)})}}
 	if expanded {
-		buttons = append(buttons, []Row{typeButton(""), typeButton("video"), typeButton("article"), typeButton("audio"), typeButton("file")}, []Row{typeButton("bot"), typeButton("shop"), typeButton("other"), typeButton("website")})
+		buttons = append(buttons, []Row{typeButton("video"), typeButton("article"), typeButton("audio"), typeButton("file")}, []Row{typeButton("bot"), typeButton("shop"), typeButton("other"), typeButton("website")})
 	}
 	nav := []Row{}
 	page := integer(s["page"])
 	if page > 1 {
 		nav = append(nav, a.iconButton("left", Row{"text": "上一页", "callback_data": data("p" + str(page-1))}))
 	}
-	home := "返回主菜单"
-	if integer(s["chat_id"]) < 0 {
-		home = "搜索帮助"
+	if integer(s["chat_id"]) > 0 {
+		nav = append(nav, a.iconButton("menu", Row{"text": "返回主菜单", "callback_data": data("h")}))
 	}
-	nav = append(nav, a.iconButton("menu", Row{"text": home, "callback_data": data("h")}))
 	if page < pages && page < 100 {
 		nav = append(nav, a.iconButton("right", Row{"text": "下一页", "callback_data": data("p" + str(page+1))}))
 	}
-	buttons = append(buttons, nav)
+	if len(nav) > 0 {
+		buttons = append(buttons, nav)
+	}
 	if ad := object(ads["search_bottom"]); len(ad) > 0 {
 		buttons = append(buttons, []Row{a.iconButton("link", Row{"text": "广告 · " + str(ad["title"]), "url": ad["url"]})})
 	}

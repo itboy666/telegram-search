@@ -88,9 +88,9 @@ func TestBotSearchFiltersMySQLCatalogScopesAndSnapshots(t *testing.T) {
 	}
 }
 
-func seedBotSearchFilterResources(t *testing.T, f *botGroupFixture) (communities, posts map[int64]bool) {
+func seedBotSearchFilterResources(t *testing.T, f *botGroupFixture) (all, communities, posts map[int64]bool) {
 	t.Helper()
-	communities, posts = map[int64]bool{}, map[int64]bool{}
+	all, communities, posts = map[int64]bool{}, map[int64]bool{}, map[int64]bool{}
 	for i := int64(0); i <= f.a.botPageSize(); i++ {
 		for _, isPost := range []bool{false, true} {
 			kind := []string{"group", "channel"}[i%2]
@@ -104,6 +104,7 @@ func seedBotSearchFilterResources(t *testing.T, f *botGroupFixture) (communities
 				t.Fatal(err)
 			}
 			f.resourceIDs = append(f.resourceIDs, id)
+			all[id] = true
 			if isPost {
 				posts[id] = true
 			} else {
@@ -111,7 +112,19 @@ func seedBotSearchFilterResources(t *testing.T, f *botGroupFixture) (communities
 			}
 		}
 	}
-	return communities, posts
+	for _, kind := range []string{"bot", "video", "article", "audio", "file", "shop", "other", "website"} {
+		link := "https://t.me/go_filter_" + randomHex(8)
+		if kind == "website" {
+			link = "https://example.com/" + randomHex(8)
+		}
+		id, err := catalogInsert(f.a.DB, "resources", Row{"title": f.keyword + " " + kind, "description": "", "url": link, "url_hash": hash(link), "type": kind, "status": "published", "created_at": now(), "updated_at": now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.resourceIDs = append(f.resourceIDs, id)
+		all[id] = true
+	}
+	return all, communities, posts
 }
 
 func assertBotSearchFilterSnapshot(t *testing.T, f *botGroupFixture, session Row, kind string, want map[int64]bool) []Row {
@@ -152,7 +165,7 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			} else {
 				f.join()
 			}
-			communities, posts := seedBotSearchFilterResources(t, f)
+			all, communities, posts := seedBotSearchFilterResources(t, f)
 			f.trustIfRequired()
 			tokens := map[string]bool{}
 			t.Cleanup(func() {
@@ -167,28 +180,28 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			f.update(Row{"message": f.message()})
 			session := f.session()
 			tokens[str(session["search_token"])] = true
-			assertBotSearchFilterSnapshot(t, f, session, botSearchCommunities, communities)
+			assertBotSearchFilterSnapshot(t, f, session, "", all)
 			payload := object(f.calls[len(f.calls)-1]["params"])
 			keyboard := array(object(payload["reply_markup"])["inline_keyboard"])
 			if len(keyboard) == 0 {
 				t.Fatal("search reply has no filter buttons")
 			}
 			firstRow := array(keyboard[0])
-			if len(firstRow) != 5 || !strings.Contains(str(payload["text"]), "\n群组与频道\n") {
-				t.Fatal("default search must show the combined scope and five first-row buttons")
+			if len(firstRow) != 5 || !strings.Contains(str(payload["text"]), "\n全部\n") {
+				t.Fatal("default search must show all resource types and five first-row buttons")
 			}
-			foundPost, foundCommunities := false, false
-			labels := []string{"群频道", "群组", "频道", "帖子", "更多筛选"}
+			foundPost, foundAll := false, false
+			labels := []string{"全部", "群组", "频道", "帖子", "更多筛选"}
 			for i, button := range firstRow {
 				b := object(button)
 				foundPost = foundPost || strings.HasSuffix(str(b["callback_data"]), ":t"+botSearchPosts)
-				foundCommunities = foundCommunities || strings.HasSuffix(str(b["callback_data"]), ":t"+botSearchCommunities)
+				foundAll = foundAll || strings.HasSuffix(str(b["callback_data"]), ":t")
 				if str(b["text"]) != labels[i] || str(b["icon_custom_emoji_id"]) == "" || (str(b["style"]) == "primary") != (i == 0) {
 					t.Fatal("first-row label, selected state or Telegram icon is missing")
 				}
 			}
-			if !foundPost || !foundCommunities {
-				t.Fatal("posts and combined communities must be available in the first filter row")
+			if !foundPost || !foundAll {
+				t.Fatal("posts and all types must be available in the first filter row")
 			}
 			callback := func(action string) Row {
 				t.Helper()
@@ -205,9 +218,9 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				t.Fatal("search results still display recommendation counts or buttons")
 			}
 			next := callback("p2")
-			assertBotSearchFilterSnapshot(t, f, next, botSearchCommunities, communities)
+			assertBotSearchFilterSnapshot(t, f, next, "", all)
 			if integer(next["page"]) != 2 || str(next["search_token"]) != str(session["search_token"]) {
-				t.Fatal("community pagination changed the filter or snapshot")
+				t.Fatal("all-types pagination changed the filter or snapshot")
 			}
 			next = callback("t" + botSearchPosts)
 			assertBotSearchFilterSnapshot(t, f, next, botSearchPosts, posts)
@@ -225,49 +238,72 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				t.Fatal("expanding filters discarded the selected scope or page")
 			}
 			expanded := object(f.calls[len(f.calls)-1]["params"])
-			filters := map[string]bool{}
+			filters := map[string]int{}
 			for _, row := range array(object(expanded["reply_markup"])["inline_keyboard"]) {
 				for _, button := range array(row) {
 					parts := strings.Split(str(object(button)["callback_data"]), ":")
 					if len(parts) == 4 && strings.HasPrefix(parts[3], "t") {
-						filters[strings.TrimPrefix(parts[3], "t")] = true
+						filters[strings.TrimPrefix(parts[3], "t")]++
+					}
+					if chatType == "supergroup" && (str(object(button)["text"]) == "搜索帮助" || strings.HasSuffix(str(object(button)["callback_data"]), ":h")) {
+						t.Fatal("group search still displays a search-help button")
 					}
 				}
 			}
 			for kind := range ResourceTypes {
-				if !filters[kind] {
-					t.Fatalf("expanded filters lost resource type %q", kind)
+				if filters[kind] != 1 {
+					t.Fatalf("expanded filters must show resource type %q exactly once", kind)
 				}
 			}
-			if !filters[""] || !filters[botSearchCommunities] || !filters[botSearchPosts] {
-				t.Fatal("expanded filters lost all-types or combined scopes")
+			if filters[""] != 1 || filters[botSearchCommunities] != 0 || filters[botSearchPosts] != 1 {
+				t.Fatal("expanded filters must show all types and posts once, without the replaced communities button")
 			}
+			// Old community callbacks keep their original scope until a user
+			// explicitly selects the new all-types button.
 			next = callback("t" + botSearchCommunities)
 			assertBotSearchFilterSnapshot(t, f, next, botSearchCommunities, communities)
 			if integer(next["page"]) != 1 || str(next["search_token"]) == postToken {
 				t.Fatal("returning to communities did not reset the page and snapshot")
 			}
-			// The existing empty type remains a deliberate all-types selection.
 			next = callback("t")
-			all := map[int64]bool{}
-			for _, id := range f.resourceIDs {
-				all[id] = true
-			}
 			assertBotSearchFilterSnapshot(t, f, next, "", all)
+			if integer(next["page"]) != 1 || str(next["search_token"]) == postToken {
+				t.Fatal("returning to all types did not reset the page and snapshot")
+			}
 			allToken := str(next["search_token"])
 			next = callback("p2")
 			assertBotSearchFilterSnapshot(t, f, next, "", all)
 			if str(next["search_token"]) != allToken {
-				t.Fatal("legacy empty-type session lost its all-types snapshot")
+				t.Fatal("all-types session lost its snapshot")
+			}
+			// An empty result has no pagination row in a group. Private chats
+			// keep their return-to-menu navigation.
+			empty := decode(encode(f.a.renderSearch(Row{"id": session["id"], "query": f.keyword, "type": "", "chat_id": f.chat["id"], "page": 1, "revision": 1}, Row{"items": []Row{}, "total": 0, "total_pages": 1})))
+			emptyKeyboard := array(object(empty["reply_markup"])["inline_keyboard"])
+			wantRows := 1
+			if chatType == "private" {
+				wantRows = 2
+				lastRow := array(emptyKeyboard[len(emptyKeyboard)-1])
+				if len(lastRow) != 1 || str(object(lastRow[0])["text"]) != "返回主菜单" {
+					t.Fatal("private search lost its return-to-menu button")
+				}
+			}
+			if len(emptyKeyboard) != wantRows || !strings.Contains(str(empty["text"]), "暂时没有匹配的资源") {
+				t.Fatal("empty all-types search has an obsolete help row or scope-specific message")
+			}
+			for _, row := range emptyKeyboard {
+				if len(array(row)) == 0 {
+					t.Fatal("search rendered an empty button row")
+				}
 			}
 		})
 	}
 }
 
-func TestBotSearchFiltersMySQLCaptchaResumesCommunityDefault(t *testing.T) {
+func TestBotSearchFiltersMySQLCaptchaResumesAllTypesDefault(t *testing.T) {
 	f := newBotGroupFixture(t, "supergroup", 77)
 	f.join()
-	communities, _ := seedBotSearchFilterResources(t, f)
+	all, _, _ := seedBotSearchFilterResources(t, f)
 	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET verify_mode='button' WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
 		t.Fatal(err)
 	}
@@ -292,6 +328,6 @@ func TestBotSearchFiltersMySQLCaptchaResumesCommunityDefault(t *testing.T) {
 	cb := Row{"id": "filter-captcha-fixture", "data": "v:" + str(challenge["challenge_id"]) + ":" + key, "from": f.from, "message": Row{"chat": f.chat, "message_id": challenge["message_id"], "message_thread_id": f.thread}}
 	f.calls = nil
 	f.update(Row{"callback_query": cb})
-	assertBotSearchFilterSnapshot(t, f, f.session(), botSearchCommunities, communities)
+	assertBotSearchFilterSnapshot(t, f, f.session(), "", all)
 	f.assertSearchReply(object(f.calls[len(f.calls)-1]["params"]))
 }

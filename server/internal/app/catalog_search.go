@@ -72,7 +72,7 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		where = append(where, "r.url REGEXP ?")
 		args = append(args, postURL)
 	case "":
-		// Website/API and older bot sessions retain the all-types view.
+		// Website, API and bot searches share the default all-types view.
 	default:
 		where = append(where, "r.type=?")
 		args = append(args, kind)
