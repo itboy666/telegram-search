@@ -130,6 +130,10 @@ function quickSearch(value: string) {
   filters.q = value;
   search();
 }
+function chooseType(value: string) {
+  filters.type = value;
+  search();
+}
 function sync() {
   if (reflectedRoute === routeKey(route.query)) {
     reflectedRoute = "";
@@ -196,87 +200,145 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <div class="search-page">
-    <section class="search-hero">
-      <div class="search-hero-copy">
-        <span class="hero-kicker"
-          ><span></span>DISCOVER · CONNECT · EXPLORE</span
+  <div class="search-page discovery-v2">
+    <section class="discovery-hero" aria-labelledby="discovery-title">
+      <div class="hero-light hero-light-one" aria-hidden="true"></div>
+      <div class="hero-light hero-light-two" aria-hidden="true"></div>
+      <div class="discovery-hero-copy">
+        <span class="discovery-kicker"
+          ><span></span>YOUR NEXT DISCOVERY STARTS HERE</span
         >
-        <h1>让有价值的内容，<br /><span>与你相遇。</span></h1>
-        <p>
-          {{ config.site_description }}。从一个关键词开始，连接更广阔的世界。
+        <h1 id="discovery-title">
+          让每一次搜索，<br />连接<span>新的可能。</span>
+        </h1>
+        <p class="discovery-intro">
+          {{ config.site_description }}。<br
+            class="intro-break"
+          />频道、社群、工具与灵感，从这里开始探索。
         </p>
-        <form class="hero-search" @submit.prevent="search()">
+        <form class="discovery-search" role="search" @submit.prevent="search()">
+          <label class="sr-only" for="discovery-query">搜索资源</label>
           <el-icon><Search /></el-icon
           ><input
+            id="discovery-query"
             v-model="filters.q"
-            aria-label="搜索 Telegram 资源与网站"
+            type="search"
+            name="q"
+            autocomplete="off"
             maxlength="120"
-            placeholder="搜索频道、群组、机器人与更多…"
+            placeholder="输入关键词，发现你想找的…"
           /><el-button type="primary" native-type="submit" :loading="loading"
-            >开始探索 <el-icon><TopRight /></el-icon
+            >搜索资源 <el-icon><TopRight /></el-icon
           ></el-button>
         </form>
-        <div class="search-suggestions">
-          <span>试试搜索</span
+        <div class="discovery-suggestions">
+          <span>探索灵感</span
           ><button
-            v-for="term in ['人工智能', '开发', '设计', '音乐']"
+            v-for="term in ['服务器', '人工智能', '开发', '设计']"
             :key="term"
             @click="quickSearch(term)"
           >
-            {{ term }}<IosIcon name="right" />
+            {{ term }}
           </button>
         </div>
-        <div class="hero-bottom">
-          <span
-            >{{
-              Number(config.resource_count ?? 0).toLocaleString()
-            }}
-            个公开资源，等你发现</span
-          ><a
-            v-if="config.bot_username"
-            :href="'https://t.me/' + config.bot_username"
-            target="_blank"
-            rel="noopener noreferrer"
-            ><el-icon><Promotion /></el-icon>在 Telegram 搜索 <span>↗</span></a
-          >
-        </div>
       </div>
-      <div class="search-network" aria-hidden="true">
-        <div class="network-grid"></div>
-        <span class="network-orbit orbit-outer"></span>
-        <span class="network-orbit orbit-inner"></span>
-        <div class="network-center">
-          <IosIcon name="search" /><strong>STARINDEX</strong
-          ><small>发现的连接点</small>
+      <div class="discovery-board">
+        <div class="discovery-board-top">
+          <span><IosIcon name="telegram" />RESOURCE EXPLORER</span>
+          <span class="board-dots" aria-hidden="true"
+            ><i></i><i></i><i></i
+          ></span>
         </div>
-        <div class="network-node node-channel">
-          <span><IosIcon name="channel" /></span>
-          <div><strong>优质频道</strong><small>CHANNELS</small></div>
+        <div class="discovery-count">
+          <span>一个入口，更多发现</span>
+          <strong
+            >{{
+              config.resource_count === undefined
+                ? "—"
+                : Number(config.resource_count).toLocaleString()
+            }}<small>资源</small></strong
+          >
+          <p>把分散的内容，汇聚成值得探索的世界。</p>
         </div>
-        <div class="network-node node-bot">
-          <span><IosIcon name="bot" /></span>
-          <div><strong>实用机器人</strong><small>SMART TOOLS</small></div>
+        <div
+          class="discovery-shortcuts"
+          role="group"
+          aria-label="快速筛选资源类型"
+        >
+          <button
+            :aria-pressed="filters.type === 'channel'"
+            @click="chooseType('channel')"
+          >
+            <span><IosIcon name="channel" /></span
+            ><strong>优质频道<small>CHANNELS</small></strong
+            ><IosIcon name="right" />
+          </button>
+          <button
+            :aria-pressed="filters.type === 'group'"
+            @click="chooseType('group')"
+          >
+            <span><IosIcon name="group" /></span
+            ><strong>兴趣社群<small>COMMUNITIES</small></strong
+            ><IosIcon name="right" />
+          </button>
+          <button
+            :aria-pressed="filters.type === 'bot'"
+            @click="chooseType('bot')"
+          >
+            <span><IosIcon name="bot" /></span
+            ><strong>实用工具<small>BOTS & TOOLS</small></strong
+            ><IosIcon name="right" />
+          </button>
+          <button
+            :aria-pressed="filters.type === 'website'"
+            @click="chooseType('website')"
+          >
+            <span><IosIcon name="link" /></span
+            ><strong>精选网站<small>WEBSITES</small></strong
+            ><IosIcon name="right" />
+          </button>
         </div>
-        <div class="network-node node-group">
-          <span><IosIcon name="group" /></span>
-          <div><strong>兴趣社群</strong><small>COMMUNITIES</small></div>
+        <div class="discovery-board-foot">
+          <IosIcon name="search" /><span>随时搜索，随处发现</span
+          ><span>STARINDEX</span>
         </div>
-        <div class="network-node node-web">
-          <span><IosIcon name="link" /></span>
-          <div><strong>更多好内容</strong><small>EXPLORE MORE</small></div>
-        </div>
-        <span class="network-caption"><span></span>将内容，连接成可能</span>
       </div>
     </section>
-    <div class="discovery-strip">
-      <span><IosIcon name="search" />一个入口，探索多个领域</span>
-      <span><IosIcon name="star" />收藏值得留下的灵感</span>
-      <router-link to="/user/security"
-        ><IosIcon name="telegram" />连接 Telegram 账户<IosIcon name="right"
+    <div class="discovery-benefits">
+      <div>
+        <IosIcon name="search" /><span
+          ><strong>搜索，即刻发现</strong
+          ><small>分类浏览，快速找到目标</small></span
+        >
+      </div>
+      <router-link to="/user/collections"
+        ><IosIcon name="star" /><span
+          ><strong>收藏，让灵感留存</strong
+          ><small>把值得关注的内容收在一起</small></span
+        ><IosIcon name="right"
+      /></router-link>
+      <a
+        v-if="config.bot_username"
+        :href="'https://t.me/' + config.bot_username"
+        target="_blank"
+        rel="noopener noreferrer"
+        ><IosIcon name="telegram" /><span
+          ><strong>Telegram 搜索</strong
+          ><small>用熟悉的方式，连接好内容</small></span
+        ><IosIcon name="right"
+      /></a>
+      <router-link v-else to="/user/security"
+        ><IosIcon name="telegram" /><span
+          ><strong>连接 Telegram</strong
+          ><small>绑定账户，同步你的体验</small></span
+        ><IosIcon name="right"
       /></router-link>
     </div>
-    <section class="catalog">
+    <section
+      class="catalog"
+      aria-labelledby="catalog-title"
+      :aria-busy="loading"
+    >
       <div
         v-if="!loading && !error && topAds.length"
         class="search-promotions"
@@ -295,12 +357,14 @@ onBeforeUnmount(() => {
       </div>
       <div class="catalog-top">
         <div>
-          <span class="eyebrow">THE RESOURCE COLLECTION</span>
-          <h2>{{ displayQuery ? "搜索结果" : "从这里，发现更多" }}</h2>
+          <span class="eyebrow">EXPLORE THE COLLECTION</span>
+          <h2 id="catalog-title">
+            {{ displayQuery ? "你的搜索发现" : "发现值得关注的内容" }}
+          </h2>
         </div>
         <router-link to="/user/collections" class="text-link"
-          >分享一个好资源 <el-icon><TopRight /></el-icon
-        ></router-link>
+          ><IosIcon name="plus" />提交一个好资源</router-link
+        >
       </div>
       <div class="catalog-filters">
         <div class="type-tabs" role="group" aria-label="资源类型">
@@ -312,7 +376,7 @@ onBeforeUnmount(() => {
               search();
             "
           >
-            全部资源</button
+            <IosIcon name="other" />全部资源</button
           ><button
             v-for="(name, key) in types"
             :key="key"
@@ -323,11 +387,11 @@ onBeforeUnmount(() => {
               search();
             "
           >
-            {{ name }}
+            <IosIcon :name="typeIcons[String(key)] || 'other'" />{{ name }}
           </button>
         </div>
         <div class="secondary-filters">
-          <span
+          <span class="result-count" role="status"
             >{{ Number(data.total).toLocaleString() }} 条结果<span
               v-if="displayQuery"
             >
@@ -352,9 +416,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="search-order-note">
-          <span
-            ><IosIcon name="refresh" />结果随机展示，翻页时保持顺序。</span
-          >
+          <span><IosIcon name="refresh" />结果随机展示，翻页时保持顺序。</span>
           <span v-if="pageTotal < Number(data.total)"
             >本次可浏览
             {{ pageTotal.toLocaleString() }} 条，换一组发现更多</span
@@ -364,7 +426,14 @@ onBeforeUnmount(() => {
       <LoadError
         :message="error"
         @retry="snapshotExpired ? search() : load()"
-      /><el-skeleton v-if="loading" :rows="6" animated />
+      />
+      <div
+        v-if="loading"
+        class="resource-grid discovery-loading"
+        aria-label="正在加载搜索结果"
+      >
+        <el-skeleton v-for="item in 6" :key="item" :rows="3" animated />
+      </div>
       <div v-else-if="!error" class="resource-grid">
         <article v-for="r in data.items" :key="r.id" class="public-resource">
           <div class="resource-card-top">
@@ -381,7 +450,7 @@ onBeforeUnmount(() => {
           <p>{{ r.description || "这个资源还没有简介，打开链接了解更多。" }}</p>
           <div class="resource-tags">
             <span>{{ r.category_name || "未分类" }}</span><span
-              v-if="r.members !== null"
+              v-if="r.members !== null && r.members !== undefined"
               >{{ Number(r.members).toLocaleString() }} 位成员</span
             >
           </div>
@@ -397,6 +466,7 @@ onBeforeUnmount(() => {
               :aria-label="
                 saved.includes(r.id) ? `取消收藏${r.title}` : `收藏${r.title}`
               "
+              :aria-pressed="saved.includes(r.id)"
               @click="favorite(r)"
             />
           </div>
@@ -429,6 +499,7 @@ onBeforeUnmount(() => {
           :total="pageTotal"
           :page-size="12"
           :pager-count="5"
+          :disabled="loading"
           layout="prev, pager, next"
           background
           @current-change="search(false)"
@@ -448,24 +519,27 @@ onBeforeUnmount(() => {
           ><el-icon><TopRight /></el-icon
         ></a>
       </div>
-      <div class="share-banner">
-        <span class="share-symbol"
+      <div class="discovery-share">
+        <span class="discovery-share-icon"
           ><el-icon><Promotion /></el-icon
         ></span>
         <div>
-          <h3>发现了好资源？分享给更多人。</h3>
-          <p>提交公开链接，让每一份有价值的内容被看见。</p>
+          <span class="discovery-share-kicker"
+            >GOOD CONTENT DESERVES TO BE FOUND</span
+          >
+          <h3>让你的好发现，成为更多人的灵感。</h3>
+          <p>提交一个资源，与我们一起连接更广阔的世界。</p>
         </div>
-        <router-link to="/user/collections"
-          ><el-button
-            >提交资源 <el-icon><TopRight /></el-icon></el-button
+        <router-link to="/user/collections" class="discovery-share-link"
+          >提交资源 <el-icon><TopRight /></el-icon
         ></router-link>
       </div>
     </section>
     <el-dialog
       :model-value="!!detail"
       title="资源详情"
-      width="560px"
+      width="min(560px, calc(100vw - 32px))"
+      class="discovery-detail"
       @close="detail = null"
       ><template v-if="detail"
         ><span class="type-chip">{{ types[detail.type] }}</span>

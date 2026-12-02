@@ -1,6 +1,20 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { nextTick } from "vue";
 import { useAuth } from "./lib/auth";
+import {
+  adminNavigation,
+  filterAdminNavigation,
+  type AdminNavigationItem,
+} from "./lib/adminNavigation";
+
+// Resolve the landing page from the same permission-filtered tree as the
+// sidebar, including nested sections and access-management-only accounts.
+function firstNavigationPath(items: AdminNavigationItem[]): string | undefined {
+  for (const item of items) {
+    const path = item.path || firstNavigationPath(item.children || []);
+    if (path) return path;
+  }
+}
 export const router = createRouter({
   history: createWebHistory(),
   scrollBehavior: (_, __, saved) => saved || { top: 0 },
@@ -156,26 +170,10 @@ router.beforeEach(async (to) => {
     !useAuth().can(String(to.meta.permission))
   ) {
     if (to.path === "/admin") {
-      const entry = [
-        "resources",
-        "submissions",
-        "categories",
-        "users",
-        "bot",
-        "bot-menu",
-        "bot-security",
-        "bot-groups",
-        "keys",
-        "settings",
-        "logs",
-        "wallets",
-        "wallet-entries",
-        "recharges",
-        "ad-slots",
-        "ad-orders",
-        "commerce-settings",
-      ].find((path) => useAuth().can(`${path.replaceAll("-", "_")}.read`));
-      if (entry) return `/admin/${entry}`;
+      const entry = firstNavigationPath(
+        filterAdminNavigation(adminNavigation, useAuth().can),
+      );
+      if (entry) return entry;
     }
     return "/admin/no-access";
   }

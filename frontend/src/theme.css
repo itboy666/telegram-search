@@ -1,0 +1,394 @@
+/* Shared semantic palette. Page styles must use these tokens in both themes. */
+:root {
+  color-scheme: light;
+  --primary: #2563eb;
+  --ink: #152b49;
+  --muted: #566a85;
+  --text-muted: var(--muted);
+  --line: #dfe7f2;
+  --canvas: #f5f8fd;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-soft: #edf3fb;
+  --primary-soft: #eaf1ff;
+  --glass: rgb(255 255 255 / 84%);
+  --shadow: 0 16px 50px rgb(27 61 115 / 7%);
+  --shadow-soft: 0 5px 24px rgb(27 61 115 / 5%);
+  --shadow-focus: 0 0 0 4px rgb(37 99 235 / 15%);
+  --cyan: #087c96;
+  --cyan-soft: #e5f5f8;
+  --success: #117961;
+  --success-soft: #e6f5ef;
+  --success-line: #b8dfd1;
+  --danger: #ba334b;
+  --el-color-primary: var(--primary);
+  --el-color-primary-light-3: #6691f0;
+  --el-color-primary-light-5: #92b1f5;
+  --el-color-primary-light-7: #bdd0f9;
+  --el-color-primary-light-8: #d3e0fb;
+  --el-color-primary-light-9: var(--primary-soft);
+  --el-color-primary-dark-2: #1d4fbc;
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: #425674;
+  --el-text-color-secondary: var(--muted);
+  --el-text-color-placeholder: #718097;
+  --el-bg-color: var(--surface);
+  --el-bg-color-page: var(--canvas);
+  --el-bg-color-overlay: var(--surface-raised);
+  --el-fill-color-blank: var(--surface);
+  --el-fill-color: var(--surface-soft);
+  --el-fill-color-light: #f3f6fc;
+  --el-fill-color-lighter: #f7f9fd;
+  --el-fill-color-dark: #e2eaf5;
+  --el-border-color: var(--line);
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: #e9eef6;
+  --el-border-color-extra-light: #eff3f8;
+  --el-border-radius-base: 10px;
+  --el-disabled-bg-color: var(--surface-soft);
+}
+html.dark {
+  color-scheme: dark;
+  --primary: #88b0ff;
+  --ink: #e5edfa;
+  --muted: #a5b5ce;
+  --line: #2a3c56;
+  --canvas: #0b1220;
+  --surface: #121e30;
+  --surface-raised: #1a2940;
+  --surface-soft: #1b2b43;
+  --primary-soft: #21395c;
+  --glass: rgb(18 30 48 / 88%);
+  --shadow: 0 16px 50px rgb(0 0 0 / 22%);
+  --shadow-soft: 0 5px 24px rgb(0 0 0 / 16%);
+  --shadow-focus: 0 0 0 4px rgb(136 176 255 / 18%);
+  --cyan: #76d7e8;
+  --cyan-soft: #123d49;
+  --success: #68dbb6;
+  --success-soft: #173a33;
+  --success-line: #2e5c50;
+  --danger: #ff98aa;
+  --el-color-primary: var(--primary);
+  --el-color-primary-light-3: #668bc9;
+  --el-color-primary-light-5: #46689b;
+  --el-color-primary-light-7: #2c476d;
+  --el-color-primary-light-8: #263f62;
+  --el-color-primary-light-9: var(--primary-soft);
+  --el-color-primary-dark-2: #a7c5ff;
+  --el-color-success: var(--success);
+  --el-color-warning: #f3c67e;
+  --el-color-danger: var(--danger);
+  --el-color-info: #a8b8cf;
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: #c1cee3;
+  --el-text-color-secondary: var(--muted);
+  --el-text-color-placeholder: #8fa3bf;
+  --el-text-color-disabled: #70829d;
+  --el-bg-color: var(--surface);
+  --el-bg-color-page: var(--canvas);
+  --el-bg-color-overlay: var(--surface-raised);
+  --el-fill-color-blank: var(--surface);
+  --el-fill-color: var(--surface-soft);
+  --el-fill-color-light: #19283d;
+  --el-fill-color-lighter: #17253a;
+  --el-fill-color-extra-light: #152236;
+  --el-fill-color-dark: #233650;
+  --el-fill-color-darker: #2b4161;
+  --el-border-color: var(--line);
+  --el-border-color-light: var(--line);
+  --el-border-color-lighter: #24344c;
+  --el-border-color-extra-light: #1e2e44;
+  --el-border-color-dark: #3c5271;
+  --el-disabled-bg-color: var(--surface-soft);
+  --el-mask-color: rgb(0 0 0 / 55%);
+  --el-mask-color-extra-light: rgb(0 0 0 / 25%);
+  --el-overlay-color: rgb(0 0 0 / 70%);
+  --el-overlay-color-light: rgb(0 0 0 / 60%);
+  --el-overlay-color-lighter: rgb(0 0 0 / 50%);
+}
+body {
+  color: var(--ink);
+}
+::selection {
+  background: var(--primary-soft);
+  color: var(--ink);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.theme-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.theme-switcher > .tg-ios-icon {
+  font-size: 17px;
+}
+.theme-switcher select {
+  min-height: 38px;
+  max-width: 110px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.theme-switcher:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+.theme-switcher select:focus {
+  outline: none;
+}
+.theme-switcher option {
+  background: var(--surface);
+  color: var(--ink);
+}
+.login-brand {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.login-page.standalone {
+  background:
+    radial-gradient(ellipse at 15% 55%, var(--primary-soft), transparent 56%),
+    var(--canvas);
+}
+.login-card {
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px);
+}
+.login-card,
+.telegram-login {
+  position: relative;
+}
+.login-card:before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 20%;
+  right: 20%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--primary), transparent);
+}
+.orbit-label,
+.telegram-connect-visual > span {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.intro-points,
+.detail-description,
+.info-banner p,
+.security-tip {
+  color: var(--muted);
+}
+.telegram-login-link,
+.telegram-auth-icon,
+.ad-slot-bottom .el-button:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--line);
+  color: var(--primary);
+}
+.commerce-tabs,
+.access-tabs a,
+.skip-link {
+  background: var(--surface);
+}
+.bound-telegram,
+.permission-intro,
+.api-example pre {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.access-tabs a[aria-current="page"] {
+  background: var(--primary-soft);
+  border-color: var(--line);
+}
+.panel,
+.metric-card {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.filter-bar {
+  background: var(--surface);
+}
+.metric-top {
+  color: var(--muted);
+}
+.chart-empty {
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0,
+    transparent 46px,
+    var(--line) 46px,
+    var(--line) 47px
+  );
+}
+.el-table {
+  --el-table-bg-color: var(--surface);
+  --el-table-tr-bg-color: var(--surface);
+  --el-table-header-bg-color: var(--surface-soft);
+  --el-table-row-hover-bg-color: var(--primary-soft);
+  --el-table-border-color: var(--line);
+}
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  --el-button-text-color: #fff;
+  --el-button-bg-color: #2563eb;
+  --el-button-border-color: #2563eb;
+  --el-button-hover-text-color: #fff;
+  --el-button-hover-bg-color: #1d4fbc;
+  --el-button-hover-border-color: #1d4fbc;
+  --el-button-active-text-color: #fff;
+  --el-button-active-bg-color: #1943a3;
+  --el-button-active-border-color: #1943a3;
+}
+html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  --el-button-disabled-bg-color: #28456e;
+  --el-button-disabled-border-color: #28456e;
+  --el-button-disabled-text-color: #92a6c2;
+}
+html.dark .el-pagination.is-background .el-pager li.is-active {
+  color: #0b1220;
+}
+html.dark .el-checkbox {
+  --el-checkbox-checked-icon-color: #0b1220;
+}
+/* Existing business pages share the same surfaces without altering Telegram previews. */
+html.dark
+  :is(
+    .bot-mini,
+    .muted-panel,
+    .status-pill,
+    .subtle-pill,
+    .permission-intro,
+    .table-summary,
+    .search-empty,
+    .icon-field,
+    .welcome-tag-list,
+    .menu-empty
+  ) {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--muted);
+}
+html.dark
+  :is(
+    .metric-icon.blue,
+    .quick-icon.blue,
+    .resource-avatar,
+    .connection-logo,
+    .permission-module-actions,
+    .info-banner
+  ) {
+  background: var(--primary-soft);
+  border-color: var(--line);
+  color: var(--primary);
+}
+html.dark :is(.metric-icon.purple, .quick-icon.purple) {
+  background: #33264b;
+  color: #c6abfa;
+}
+html.dark :is(.metric-icon.orange, .quick-icon.orange) {
+  background: #422f1f;
+  color: #efc28b;
+}
+html.dark :is(.metric-icon.green, .quick-icon.green, .secret-box) {
+  background: #173a33;
+  color: #79dabc;
+  border-color: #2e5c50;
+}
+html.dark
+  :is(
+    .recent-row,
+    .quick-action,
+    .setting-row,
+    .panel-footnote,
+    .card-bottom,
+    .login-orbit
+  ) {
+  border-color: var(--line);
+}
+html.dark
+  :is(
+    .metric-card p,
+    .trend-total > span,
+    .panel-footnote,
+    .recent-row small,
+    .subtle-pill,
+    .intro-points,
+    .login-footer
+  ) {
+  color: var(--muted);
+}
+html.dark
+  :is(.muted-panel code, .icon-option, .orbit-label, .empty-chart-icon) {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+html.dark :is(.load-error, .form-alert) {
+  background: #3e2230;
+  border-color: #723b50;
+  color: #ffb4c2;
+}
+html.dark :is(.preview-note, .warning-banner) {
+  background: #3b2e1e;
+  border-color: #625033;
+  color: #f1c991;
+}
+html.dark .bar-chart {
+  background-image: repeating-linear-gradient(
+    to top,
+    transparent,
+    transparent 47px,
+    var(--line) 48px
+  );
+}
+html.dark .bar-track {
+  background: var(--surface-soft);
+}
+html.dark .balance-card {
+  background: linear-gradient(120deg, #17375c, #13283f);
+  border-color: #29476a;
+}
+@media (max-width: 767px) {
+  .theme-switcher,
+  .theme-switcher select {
+    min-height: 44px;
+  }
+  .login-page.standalone {
+    padding: 24px 20px;
+  }
+  .login-brand .brand > span {
+    font-size: 21px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

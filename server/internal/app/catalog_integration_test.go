@@ -194,6 +194,37 @@ func TestCatalogMySQL(t *testing.T) {
 	if status, _ := call("/user/api/me", nil); status != 401 {
 		t.Fatalf("admin session reused for user %d", status)
 	}
+	// The new frontend shell and v-has-perm are only presentation controls.
+	// Exercise direct HTTP requests to prove that hidden fields and actions
+	// remain protected when the client bypasses its menus and buttons.
+	_, err = a.catalogSaveRole(Row{"name": tag, "status": 1, "permissions": []any{"resources.read", "resources.update"}, "fields": Row{"resources": Row{"title": "write"}}}, admin, integer(role["id"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, response := call("/admin/api/resources/"+str(resourceID), nil); status != 200 {
+		t.Fatalf("authorized resource read status %d", status)
+	} else if row := object(response["data"]); len(row) != 2 || str(row["title"]) != tag || row["url"] != nil {
+		t.Fatal("HTTP resource response exposed unauthorized fields")
+	}
+	if status, _ := call("/admin/api/resources/"+str(resourceID), Row{"status": "published"}); status != 403 {
+		t.Fatalf("HTTP unauthorized field write status %d", status)
+	}
+	if status, _ := call("/admin/api/resources/"+str(resourceID), Row{"title": tag}); status != 200 {
+		t.Fatalf("HTTP authorized field update status %d", status)
+	}
+	if status, _ := call("/admin/api/resources/"+str(resourceID)+"/archive", Row{}); status != 403 {
+		t.Fatalf("HTTP unauthorized archive status %d", status)
+	}
+	if status, _ := call("/admin/api/roles", Row{"name": tag, "permissions": []any{"resources.delete"}}); status != 403 {
+		t.Fatalf("HTTP operator role escalation status %d", status)
+	}
+	_, err = a.catalogSaveRole(Row{"name": tag, "status": 0, "permissions": []any{"resources.read", "resources.update"}, "fields": Row{"resources": Row{"title": "write"}}}, admin, integer(role["id"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := call("/admin/api/resources/"+str(resourceID), nil); status != 403 {
+		t.Fatalf("HTTP permission revocation reused cached access %d", status)
+	}
 	// Check rollback keeps a rejected duplicate from changing existing content.
 	current, err := catalogRecord(a.DB, "resources", resourceID, false)
 	if err != nil || str(current["title"]) != tag || str(current["status"]) != "hidden" {

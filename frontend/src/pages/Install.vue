@@ -629,7 +629,8 @@ onBeforeUnmount(() => {
 .install-page {
   min-height: 100dvh;
   background:
-    radial-gradient(ellipse at 10% 20%, #eaf1ff, transparent 48%), var(--canvas);
+    radial-gradient(ellipse at 10% 20%, var(--primary-soft), transparent 48%),
+    var(--canvas);
 }
 .install-header {
   max-width: 1200px;
@@ -706,14 +707,14 @@ onBeforeUnmount(() => {
 }
 .current .step-number {
   color: white;
-  background: var(--primary);
-  border-color: var(--primary);
+  background: #2563eb;
+  border-color: #2563eb;
   box-shadow: 0 6px 18px #2859e82b;
 }
 .complete .step-number {
   color: var(--success);
-  background: #e6f5f0;
-  border-color: #c5e9dc;
+  background: var(--success-soft);
+  border-color: var(--success-line);
 }
 .install-steps small {
   display: block;
@@ -870,8 +871,8 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 12px;
   padding: 16px;
-  border: 1px solid #c5e9dc;
-  background: #f2faf6;
+  border: 1px solid var(--success-line);
+  background: var(--success-soft);
   color: var(--success);
   border-radius: 10px;
   margin-top: 20px;

@@ -71,7 +71,7 @@ const errorSummary = ref<HTMLElement>(),
 const shownModules = computed(() =>
   Object.fromEntries(
     Object.entries(catalog.value).filter(([key, definition]) =>
-      `${key} ${definition.label}`
+      `${key} ${definition.label} ${Object.values(definition.fields).join(" ")}`
         .toLowerCase()
         .includes(moduleFilter.value.trim().toLowerCase()),
     ),
@@ -83,6 +83,48 @@ const selectedFieldCount = computed(() =>
     0,
   ),
 );
+const editableFieldCount = computed(() =>
+  Object.values(form.fields || {}).reduce(
+    (count: number, fields: any) =>
+      count + Object.values(fields).filter((mode) => mode === "write").length,
+    0,
+  ),
+);
+const selectedModuleCount = computed(
+  () =>
+    new Set((form.permissions as string[]).map((value) => value.split(".")[0]))
+      .size,
+);
+const activeRoleCount = computed(
+  () => roles.value.filter((role) => Number(role.status) === 1).length,
+);
+const activeAdminCount = computed(
+  () => admins.value.filter((admin) => Number(admin.status) === 1).length,
+);
+const assignedAccess = computed(() => {
+  const selected = roles.value.filter(
+    (role) =>
+      Number(role.status) === 1 &&
+      form.role_ids?.map(Number).includes(Number(role.id)),
+  );
+  const actions = new Set(selected.flatMap((role) => role.permissions));
+  const fields = new Set<string>();
+  const writable = new Set<string>();
+  for (const role of selected) {
+    for (const [module, permissions] of Object.entries(role.fields || {})) {
+      for (const [field, mode] of Object.entries(permissions)) {
+        fields.add(`${module}.${field}`);
+        if (mode === "write") writable.add(`${module}.${field}`);
+      }
+    }
+  }
+  return {
+    roles: selected.length,
+    actions: actions.size,
+    fields: fields.size,
+    writable: writable.size,
+  };
+});
 async function load() {
   loading.value = true;
   error.value = "";
@@ -175,6 +217,12 @@ function readAll(module: string) {
     Object.keys(catalog.value[module]!.fields).map((key) => [key, "read"]),
   );
 }
+function editAllFields(module: string) {
+  readAll(module);
+  for (const field of catalog.value[module]!.writable) {
+    form.fields[module][field] = "write";
+  }
+}
 function clearModule(module: string) {
   form.permissions = form.permissions.filter(
     (p: string) => !p.startsWith(`${module}.`),
@@ -182,6 +230,7 @@ function clearModule(module: string) {
   delete form.fields[module];
 }
 async function save() {
+  if (saving.value) return;
   formError.value = "";
   fieldErrors.value = {};
   if (!isRoles.value && (!form.id || form.password)) {
@@ -207,6 +256,7 @@ async function save() {
       form.password
     ) {
       ElMessage.success("密码已更新，请重新登录");
+      auth.clear("admin");
       await router.replace("/admin/login");
       return;
     }
@@ -297,12 +347,33 @@ async function remove(row: any) {
         </p>
       </div>
       <el-button
+        v-has-perm="'access.manage'"
         type="primary"
         :icon="Plus"
         :disabled="loading || !!error"
         @click="edit()"
         >{{ isRoles ? "新建角色" : "添加管理员" }}</el-button
       >
+    </div>
+    <div class="access-overview" aria-label="权限管理概览">
+      <div>
+        <span>管理员账号</span
+        ><strong>{{ admins.length }}<small>位</small></strong>
+        <p>
+          {{ activeAdminCount }} 位正常 ·
+          {{ admins.length - activeAdminCount }} 位已停用
+        </p>
+      </div>
+      <div>
+        <span>角色与职责</span
+        ><strong>{{ roles.length }}<small>个</small></strong>
+        <p>{{ activeRoleCount }} 个有效角色</p>
+      </div>
+      <div>
+        <span>权限控制范围</span
+        ><strong>{{ Object.keys(catalog).length }}<small>个模块</small></strong>
+        <p>菜单访问 · 操作授权 · 字段读写</p>
+      </div>
     </div>
     <div class="access-tabs" aria-label="账号权限管理">
       <router-link
@@ -503,12 +574,24 @@ async function remove(row: any) {
               ><span><i class="legend-write"></i>可编辑：允许修改</span>
             </div>
           </div>
+          <div
+            class="permission-selection"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span>当前授权</span>
+            <strong>{{ selectedModuleCount }} 个模块</strong>
+            <span>{{ form.permissions.length }} 项操作</span>
+            <span>{{ selectedFieldCount }} 个可见字段</span>
+            <span>{{ editableFieldCount }} 个可编辑字段</span>
+          </div>
           <div class="permission-toolbar">
             <el-input
               v-model="moduleFilter"
               clearable
-              placeholder="查找权限模块"
-              aria-label="查找权限模块"
+              placeholder="查找模块或字段名称"
+              aria-label="查找权限模块或字段名称"
             />
             <span
               >{{ form.permissions.length }} 项操作 ·
@@ -560,11 +643,20 @@ async function remove(row: any) {
                       type="primary"
                       @click="readAll(String(module))"
                       >全部设为只读</el-button
+                    ><el-button
+                      v-if="definition.writable.length"
+                      text
+                      type="primary"
+                      @click="editAllFields(String(module))"
+                      >开放可编辑字段</el-button
                     ><el-button text @click="clearModule(String(module))"
                       >清空模块授权</el-button
                     >
                   </div>
                 </div>
+                <p class="permission-field-note">
+                  开放字段编辑不会自动授予新增、修改或审核等操作；两项授权同时具备才可执行。
+                </p>
                 <div
                   v-for="(label, field) in definition.fields"
                   :key="field"
@@ -658,6 +750,21 @@ async function remove(row: any) {
                 未分配有效角色时，可以登录但无法访问业务页面。
               </p></el-form-item
             >
+            <div
+              class="permission-selection access-effective"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <strong>合并后的有效授权</strong>
+              <span>{{ assignedAccess.roles }} 个启用角色</span>
+              <span>{{ assignedAccess.actions }} 项操作</span>
+              <span>{{ assignedAccess.fields }} 个可见字段</span>
+              <span>{{ assignedAccess.writable }} 个可编辑字段</span>
+              <p v-if="!assignedAccess.actions">
+                当前没有业务操作权限，请分配一个已启用且包含授权的角色。
+              </p>
+            </div>
             <el-form-item label="账号状态" :error="fieldErrors.status"
               ><el-select v-model="form.status"
                 ><el-option :value="1" label="启用" /><el-option
@@ -681,3 +788,100 @@ async function remove(row: any) {
     />
   </div>
 </template>
+
+<style scoped>
+.access-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 24px;
+}
+.access-overview > div {
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.access-overview span,
+.access-overview p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.access-overview strong {
+  display: block;
+  margin: 10px 0 6px;
+  color: var(--ink);
+  font-size: 30px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.access-overview small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+.access-overview p {
+  margin: 0;
+}
+.permission-selection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 16px;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.permission-selection strong {
+  color: var(--ink);
+}
+.permission-field-note {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.access-effective > strong,
+.access-effective > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+@media (max-width: 767px) {
+  .access-overview {
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .access-overview > div {
+    padding: 14px 12px;
+    border-radius: 12px;
+  }
+  .access-overview strong {
+    font-size: 24px;
+  }
+  .access-overview p {
+    display: none;
+  }
+  .access-overview small {
+    display: block;
+    margin: 4px 0 0;
+    font-size: 12px;
+  }
+  .access-overview span {
+    font-size: 12px;
+  }
+  .permission-bulk-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .permission-bulk-actions :deep(.el-button) {
+    margin-left: 0;
+    min-height: 44px;
+  }
+}
+</style>

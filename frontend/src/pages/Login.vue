@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { Search, Collection, Connection, ArrowRight } from "../lib/icons";
 import Brand from "../components/Brand.vue";
 import IosIcon from "../components/IosIcon.vue";
+import ThemeSwitcher from "../components/ThemeSwitcher.vue";
 import { useAuth } from "../lib/auth";
 import { newPasswordError } from "../lib/passwordValidation";
 const route = useRoute(),
@@ -43,7 +44,7 @@ async function submit() {
 </script>
 <template>
   <div class="login-page" :class="{ standalone: admin }">
-    <div v-if="admin" class="login-brand"><Brand /></div>
+    <div v-if="admin" class="login-brand"><Brand /><ThemeSwitcher /></div>
     <div class="login-wrap">
       <section class="login-intro">
         <span class="eyebrow">{{
