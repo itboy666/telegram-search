@@ -506,13 +506,25 @@ onBeforeRouteLeave(async () => {
                   selected.action === 'message'
                     ? 1800
                     : selected.action === 'search'
-                      ? 120
+                      ? 20
                       : 500
                 "
                 :placeholder="
                   selected.action === 'url' ? 'https://t.me/your_channel' : ''
                 "
+                :aria-describedby="
+                  selected.action === 'search'
+                    ? 'menu-search-length-hint'
+                    : undefined
+                "
               />
+              <el-text
+                v-if="selected.action === 'search'"
+                id="menu-search-length-hint"
+                size="small"
+              >
+                最多 10 个中文或 20 个英文、数字；混合输入按中文占 2 个长度计算。
+              </el-text>
             </el-form-item>
             <div class="menu-edit-actions">
               <el-button

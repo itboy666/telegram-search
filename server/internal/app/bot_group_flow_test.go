@@ -38,7 +38,7 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 		t: t, a: a, bot: bot, thread: thread, nextMessage: 1000,
 		chat:    Row{"id": -id, "type": chatType, "title": "Go isolated group fixture"},
 		from:    Row{"id": id, "first_name": "Group fixture", "is_bot": false},
-		keyword: "服务器_" + randomHex(8),
+		keyword: "服务器_" + randomHex(6),
 	}
 	t.Cleanup(func() {
 		botID, chatID, tgID := integer(f.bot["id"]), integer(f.chat["id"]), integer(f.from["id"])

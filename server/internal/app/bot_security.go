@@ -187,10 +187,10 @@ func (a *App) securityThrottle(botID, chat, user int64) error {
 
 // CaptchaGate returns true when the search must wait for a challenge.
 func (a *App) CaptchaGate(ctx context.Context, m Row, botID int64, keyword string) (bool, error) {
-	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
-	if utf8.RuneCountInString(keyword) > 120 {
-		return true, catalogErr(422, "搜索词最多 120 字。")
+	if rejected, err := a.rejectLongBotSearch(ctx, m, botID, keyword); err != nil || rejected {
+		return rejected, err
 	}
+	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
 	if a.CaptchaTrusted(botID, chat, user) {
 		return false, a.securityThrottle(botID, chat, user)
 	}

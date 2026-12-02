@@ -219,9 +219,6 @@ func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error
 	keyword = strings.TrimSpace(keyword)
 	// An empty type searches all resource types, including Telegram posts.
 	// Explicit filters keep their own result snapshots for pagination.
-	if len([]rune(keyword)) > 120 {
-		return &DomainError{Status: 422, Message: "搜索关键词最多 120 字。"}
-	}
 	c, e := a.botCredentials()
 	if e != nil {
 		return e

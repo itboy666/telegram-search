@@ -392,8 +392,8 @@ func (a *App) validateMenu(v Row) error {
 				return bad("请填写按钮动作内容。")
 			}
 			limit := 1800
-			if action == "search" {
-				limit = 120
+			if action == "search" && botSearchTooLong(value) {
+				return bad(botSearchLengthWarning)
 			}
 			if action == "url" {
 				limit = 500
