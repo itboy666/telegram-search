@@ -14,9 +14,10 @@ import (
 	"unicode/utf8"
 )
 
-const groupDefaultWelcome = "欢迎 {{mention}} 加入 {{chat_title}}！"
+const groupWelcomeIntro = "🎉 欢迎 {{mention}} 加入「{{chat_title}}」！\n🔍 群里直接发关键词，就能搜索群组/频道"
+const groupDefaultWelcome = groupWelcomeIntro + "\n你是本群第 {{member_count}} 位成员 🎉"
 
-var groupWelcomeTags = []string{"user_id", "nickname", "username", "first_name", "last_name", "mention", "chat_id", "chat_title", "chat_username", "datetime", "date", "time", "timezone", "bot_username"}
+var groupWelcomeTags = []string{"user_id", "nickname", "username", "first_name", "last_name", "mention", "chat_id", "chat_title", "chat_username", "member_count", "datetime", "date", "time", "timezone", "bot_username"}
 var groupPermissionFields = []string{"can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos", "can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls", "can_send_other_messages", "can_add_web_page_previews", "can_change_info", "can_invite_users", "can_pin_messages", "can_manage_topics"}
 
 func validateGroupWelcomeTemplate(text string) error {
@@ -36,16 +37,32 @@ func validateGroupWelcomeTemplate(text string) error {
 	return nil
 }
 
-func renderGroupWelcome(template string, user, chat, bot Row) string {
+func formatGroupMemberCount(count int64) string {
+	switch {
+	case count <= 0:
+		return "未知"
+	case count >= 1_000_000:
+		return fmt.Sprintf("%.1f M", float64(count)/1_000_000)
+	case count >= 1_000:
+		return fmt.Sprintf("%.1f K", float64(count)/1_000)
+	default:
+		return str(count)
+	}
+}
+
+func renderGroupWelcome(template string, user, chat, bot Row, memberCount int64) string {
 	if template == "" {
 		template = groupDefaultWelcome
+	}
+	if template == groupDefaultWelcome && memberCount <= 0 {
+		template = groupWelcomeIntro
 	}
 	name := strings.TrimSpace(str(user["first_name"]) + " " + str(user["last_name"]))
 	if name == "" {
 		name = "新成员"
 	}
 	t := time.Now().In(location)
-	values := Row{"user_id": user["id"], "nickname": name, "username": user["username"], "first_name": user["first_name"], "last_name": user["last_name"], "chat_id": chat["id"], "chat_title": chat["title"], "chat_username": chat["username"], "datetime": t.Format("2006-01-02 15:04:05"), "date": t.Format("2006-01-02"), "time": t.Format("15:04:05"), "timezone": "Asia/Shanghai", "bot_username": bot["username"]}
+	values := Row{"user_id": user["id"], "nickname": name, "username": user["username"], "first_name": user["first_name"], "last_name": user["last_name"], "chat_id": chat["id"], "chat_title": chat["title"], "chat_username": chat["username"], "member_count": formatGroupMemberCount(memberCount), "datetime": t.Format("2006-01-02 15:04:05"), "date": t.Format("2006-01-02"), "time": t.Format("15:04:05"), "timezone": "Asia/Shanghai", "bot_username": bot["username"]}
 	re := regexp.MustCompile(`\{\{([a-z_]+)\}\}`)
 	var out strings.Builder
 	remaining, truncated := 2999, false
@@ -254,10 +271,14 @@ func (a *App) endGroupJoin(botID, chatID, userID, updateID int64) error {
 }
 
 func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt, updateID int64, explicitJoin bool) error {
-	if boolean(user["is_bot"]) || integer(user["id"]) <= 0 || integer(user["id"]) == botID {
+	if boolean(user["is_bot"]) || integer(user["id"]) <= 0 || integer(user["id"]) == botID ||
+		!slices.Contains([]string{"group", "supergroup"}, str(chat["type"])) {
 		return nil
 	}
 	group, err := one(a.DB, "SELECT * FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, chat["id"])
+	if err == nil && group == nil {
+		group, err = a.rememberSecurityGroup(botID, chat, 0)
+	}
 	if err != nil || group == nil {
 		return err
 	}
@@ -356,10 +377,20 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 		return a.groupIssue(row, "error", "无法读取机器人用户名，欢迎消息未发送。")
 	}
 	bot := object(cred["bot"])
-	text := renderGroupWelcome(str(group["welcome_template"]), user, chat, bot)
+	template := str(group["welcome_template"])
 	if !boolean(group["welcome_enabled"]) {
-		text = renderGroupWelcome("{{mention}}，请完成入群验证。", user, chat, bot)
+		template = "{{mention}}，请完成入群验证。"
 	}
+	var memberCount int64
+	if template == "" || strings.Contains(template, "{{member_count}}") {
+		countCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		count, countErr := a.Telegram(countCtx, "getChatMemberCount", Row{"chat_id": chat["id"]})
+		cancel()
+		if countErr == nil {
+			memberCount = integer(count["ok"])
+		}
+	}
+	text := renderGroupWelcome(template, user, chat, bot, memberCount)
 	params := Row{"chat_id": chat["id"], "text": text, "parse_mode": "HTML", "link_preview_options": Row{"is_disabled": true}}
 	if mode != "off" {
 		if str(bot["username"]) == "" {

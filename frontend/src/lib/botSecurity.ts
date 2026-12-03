@@ -23,7 +23,10 @@ export const groupIdentity: Record<string, string> = {
 };
 import type { WelcomeTag } from "./welcomeTemplate";
 
-export const groupWelcomeDefault = "欢迎 {{mention}} 加入 {{chat_title}}！";
+export const groupWelcomeDefault =
+  "🎉 欢迎 {{mention}} 加入「{{chat_title}}」！\n" +
+  "🔍 群里直接发关键词，就能搜索群组/频道\n" +
+  "你是本群第 {{member_count}} 位成员 🎉";
 export const groupWelcomeTags: WelcomeTag[] = [
   ["user_id", "用户 ID", "用户信息"],
   ["nickname", "昵称", "用户信息"],
@@ -34,6 +37,7 @@ export const groupWelcomeTags: WelcomeTag[] = [
   ["chat_id", "群 ID", "群与机器人"],
   ["chat_title", "群名称", "群与机器人"],
   ["chat_username", "群用户名", "群与机器人"],
+  ["member_count", "群成员数", "群与机器人"],
   ["bot_username", "机器人用户名", "群与机器人"],
   ["datetime", "日期时间", "时间"],
   ["date", "日期", "时间"],
@@ -44,7 +48,12 @@ export const groupWelcomeTags: WelcomeTag[] = [
   label,
   group,
   token: `{{${key}}}`,
-  description: key === "mention" ? "可点击的 Telegram 用户提及" : label,
+  description:
+    key === "mention"
+      ? "可点击的 Telegram 用户提及"
+      : key === "member_count"
+        ? "入群时的群成员总数"
+        : label,
 }));
 
 export function groupWelcomeIssue(text: string): string {

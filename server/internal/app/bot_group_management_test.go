@@ -32,7 +32,7 @@ func TestGroupManagementSettingsAndTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := Row{"id": 42, "first_name": "<b>{{date}}</b>", "username": "test&name"}
-	got := renderGroupWelcome("欢迎 {{mention}} {{nickname}} {{username}} {{chat_title}} <script>", user, Row{"id": -99, "title": "<群>"}, Row{"username": "demo_bot"})
+	got := renderGroupWelcome("欢迎 {{mention}} {{nickname}} {{username}} {{chat_title}} <script>", user, Row{"id": -99, "title": "<群>"}, Row{"username": "demo_bot"}, 0)
 	if !strings.Contains(got, `<a href="tg://user?id=42">`) || strings.Contains(got, "<script>") || strings.Contains(got, "<b>") || !strings.Contains(got, "&lt;群&gt;") || !strings.Contains(got, "{{date}}") {
 		t.Fatal("welcome expansion did not escape values or expanded recursively")
 	}
@@ -45,10 +45,34 @@ func TestGroupManagementSettingsAndTemplates(t *testing.T) {
 	}(), " ")); err != nil {
 		t.Fatal(err)
 	}
-	expanded := renderGroupWelcome(strings.Repeat("{{mention}}{{chat_title}}", 80), Row{"id": 42, "first_name": strings.Repeat("😀", 64)}, Row{"title": strings.Repeat("群", 255)}, Row{})
+	expanded := renderGroupWelcome(strings.Repeat("{{mention}}{{chat_title}}", 80), Row{"id": 42, "first_name": strings.Repeat("😀", 64)}, Row{"title": strings.Repeat("群", 255)}, Row{}, 0)
 	visible := html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(expanded, ""))
 	if len(utf16.Encode([]rune(visible))) > 3000 || strings.Count(expanded, "<a ") != strings.Count(expanded, "</a>") || !strings.HasSuffix(expanded, "…") {
 		t.Fatal("expanded welcome exceeded safe visible length or broke mention markup")
+	}
+}
+
+func TestGroupManagementDefaultWelcomeMemberCount(t *testing.T) {
+	user := Row{"id": 42, "first_name": "小林"}
+	chat := Row{"id": -99, "title": "测试群"}
+	wantPrefix := "🎉 欢迎 <a href=\"tg://user?id=42\">小林</a> 加入「测试群」！\n🔍 群里直接发关键词，就能搜索群组/频道"
+	for _, tc := range []struct {
+		count int64
+		want  string
+	}{
+		{count: 33553, want: wantPrefix + "\n你是本群第 33.6 K 位成员 🎉"},
+		{count: 12, want: wantPrefix + "\n你是本群第 12 位成员 🎉"},
+		{count: 0, want: wantPrefix},
+	} {
+		if got := renderGroupWelcome("", user, chat, Row{}, tc.count); got != tc.want {
+			t.Errorf("default welcome with count %d = %q, want %q", tc.count, got, tc.want)
+		}
+	}
+	if err := validateGroupWelcomeTemplate("当前人数 {{member_count}}"); err != nil {
+		t.Fatal("member count template tag is not configurable", err)
+	}
+	if got := renderGroupWelcome("当前人数 {{member_count}}", user, chat, Row{}, 0); got != "当前人数 未知" {
+		t.Fatalf("custom welcome with unavailable member count = %q", got)
 	}
 }
 
@@ -82,6 +106,8 @@ type groupManagementFixture struct {
 	restrictFail bool
 	selfRestrict bool
 	photo        []byte
+	memberCount  int64
+	countError   error
 }
 
 func newGroupManagementFixture(t *testing.T) *groupManagementFixture {
@@ -89,7 +115,7 @@ func newGroupManagementFixture(t *testing.T) *groupManagementFixture {
 	base := newBotGroupFixture(t, "supergroup", 0)
 	// A synthetic bot ID also isolates expiration scans from real operating groups.
 	base.bot = Row{"id": int64(9_400_000_000_000) + int64(securityRandom(1_000_000_000)), "username": "group_fixture_bot"}
-	f := &groupManagementFixture{botGroupFixture: base, member: Row{"status": "member"}, defaults: Row{"can_send_messages": true, "can_send_photos": true, "can_send_audios": false, "can_send_documents": false}, selfRestrict: true, seq: time.Now().UnixMicro()}
+	f := &groupManagementFixture{botGroupFixture: base, member: Row{"status": "member"}, defaults: Row{"can_send_messages": true, "can_send_photos": true, "can_send_audios": false, "can_send_documents": false}, selfRestrict: true, seq: time.Now().UnixMicro(), memberCount: 33553}
 	base.a.TelegramCall = func(_ context.Context, method string, p Row) (Row, error) {
 		base.calls = append(base.calls, Row{"method": method, "params": decode(encode(p))})
 		switch method {
@@ -100,6 +126,8 @@ func newGroupManagementFixture(t *testing.T) *groupManagementFixture {
 			return catalogMerge(f.member, Row{"user": base.from}), nil
 		case "getChat":
 			return catalogMerge(base.chat, Row{"permissions": f.defaults}), nil
+		case "getChatMemberCount":
+			return Row{"ok": f.memberCount}, f.countError
 		case "restrictChatMember":
 			if f.restrictFail {
 				return nil, errors.New("fixture restriction transport failure")
@@ -436,8 +464,9 @@ func TestGroupManagementMySQLMissedLeaveAndPermissionFailure(t *testing.T) {
 
 func TestGroupManagementMySQLBatchWelcomeAndStaleLease(t *testing.T) {
 	f := newGroupManagementFixture(t)
-	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET welcome_enabled=1 WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
-		t.Fatal(err)
+	group, err := one(f.a.DB, "SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"])
+	if err != nil || !boolean(group["welcome_enabled"]) {
+		t.Fatal("new group welcome must be enabled by default", err)
 	}
 	f.seq++
 	m := Row{"chat": f.chat, "date": time.Now().Unix(), "_update_id": f.seq, "new_chat_members": []Row{f.from, {"id": integer(f.from["id"]) + 1, "first_name": "Second fixture"}, {"id": integer(f.from["id"]) + 2, "is_bot": true}}}
@@ -448,6 +477,38 @@ func TestGroupManagementMySQLBatchWelcomeAndStaleLease(t *testing.T) {
 	}
 	if f.methodCount("sendMessage") != 2 || f.methodCount("restrictChatMember") != 0 {
 		t.Fatal("batch welcome did not greet each human exactly once")
+	}
+	countCalls := f.methodCount("getChatMemberCount")
+	if countCalls < 1 || countCalls > 2 {
+		t.Fatalf("member count fetched %d times for two new members", countCalls)
+	}
+	welcomes := []string{}
+	for _, call := range f.calls {
+		if str(call["method"]) == "sendMessage" {
+			params := object(call["params"])
+			text := str(params["text"])
+			if params["parse_mode"] != "HTML" ||
+				!strings.Contains(text, "加入「"+str(f.chat["title"])+"」！") ||
+				!strings.Contains(text, "群里直接发关键词，就能搜索群组/频道") ||
+				!strings.Contains(text, "你是本群第 33.6 K 位成员") {
+				t.Fatalf("welcome did not include the current group and count: %s", text)
+			}
+			welcomes = append(welcomes, text)
+		}
+	}
+	if !strings.Contains(welcomes[0], str(f.from["first_name"])+"</a>") || !strings.Contains(welcomes[1], "Second fixture</a>") {
+		t.Fatal("batch welcome did not mention both individual members")
+	}
+	f.seq++
+	if err = f.a.GroupMemberEvent(context.Background(), Row{
+		"chat": f.chat, "date": m["date"], "_update_id": f.seq,
+		"old_chat_member": Row{"status": "left"},
+		"new_chat_member": Row{"status": "member", "user": f.from},
+	}, integer(f.bot["id"])); err != nil {
+		t.Fatal(err)
+	}
+	if f.methodCount("sendMessage") != 2 || f.methodCount("getChatMemberCount") != countCalls {
+		t.Fatal("second notification of the same join fetched the count or welcomed again")
 	}
 	f.event(integer(f.from["id"]), Row{"status": "member"}, Row{"status": "left"})
 	f.member = Row{"status": "member"}
@@ -461,6 +522,40 @@ func TestGroupManagementMySQLBatchWelcomeAndStaleLease(t *testing.T) {
 	}
 	if str(f.row()["state"]) != "manual_review" || len(f.calls) != before {
 		t.Fatal("stale operation lease repeated an ambiguous Telegram request")
+	}
+}
+
+func TestGroupManagementMySQLWelcomeUnavailableCountAndRejoin(t *testing.T) {
+	f := newGroupManagementFixture(t)
+	f.countError = errors.New("fixture member count unavailable")
+	f.event(integer(f.from["id"]), Row{"status": "left"}, Row{"status": "member"})
+	if str(f.row()["state"]) != "welcomed" || f.methodCount("sendMessage") != 1 || f.methodCount("getChatMemberCount") != 1 {
+		t.Fatal("member count failure prevented the welcome")
+	}
+	for _, call := range f.calls {
+		if str(call["method"]) == "sendMessage" {
+			text := str(object(call["params"])["text"])
+			if strings.Contains(text, "位成员") || !strings.Contains(text, "搜索群组/频道") {
+				t.Fatalf("welcome fallback included unavailable member count or omitted search instructions: %s", text)
+			}
+		}
+	}
+	f.event(integer(f.from["id"]), Row{"status": "member"}, Row{"status": "left"})
+	f.countError = nil
+	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET welcome_template='欢迎 {{mention}}' WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
+		t.Fatal(err)
+	}
+	f.event(integer(f.from["id"]), Row{"status": "left"}, Row{"status": "member"})
+	if str(f.row()["state"]) != "welcomed" || f.methodCount("sendMessage") != 2 || f.methodCount("getChatMemberCount") != 1 {
+		t.Fatal("rejoining member did not receive the custom welcome or count was requested for an unused tag")
+	}
+	f.event(integer(f.from["id"]), Row{"status": "member"}, Row{"status": "left"})
+	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
+		t.Fatal(err)
+	}
+	f.event(integer(f.from["id"]), Row{"status": "left"}, Row{"status": "member"})
+	if f.methodCount("sendMessage") != 2 || f.methodCount("getChatMemberCount") != 1 {
+		t.Fatal("disabled group welcome produced a Telegram interaction")
 	}
 }
 

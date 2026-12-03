@@ -605,7 +605,7 @@ func (a *App) rememberSecurityGroup(botID int64, chat Row, inviter int64) (Row, 
 	if inviter > 0 {
 		inviterValue = inviter
 	}
-	_, err := a.DB.Exec("INSERT IGNORE INTO ts_bot_groups(bot_id,chat_id,title,inviter_id,ad_keywords,allow_domains,created_at,updated_at) VALUES(?,?,?,?,'','',?,?)", botID, chat["id"], cText(chat["title"], 255), inviterValue, now(), now())
+	_, err := a.DB.Exec("INSERT IGNORE INTO ts_bot_groups(bot_id,chat_id,title,inviter_id,ad_keywords,allow_domains,welcome_enabled,created_at,updated_at) VALUES(?,?,?,?,'','',1,?,?)", botID, chat["id"], cText(chat["title"], 255), inviterValue, now(), now())
 	if err != nil {
 		return nil, err
 	}

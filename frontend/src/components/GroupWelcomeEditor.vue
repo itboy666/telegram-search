@@ -49,6 +49,7 @@ const preview = computed(() => {
         chat_id: "-1001234567890",
         chat_title: props.chatTitle || "星索交流社区",
         chat_username: "starindex_demo",
+        member_count: "33.6 K",
         bot_username: "starindex_demo_bot",
         timezone: "Asia/Shanghai",
       },

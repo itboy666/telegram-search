@@ -372,6 +372,9 @@ func TestBotGroupPlainKeywordFlow(t *testing.T) {
 func TestBotGroupIgnoresBotsAndServiceMessages(t *testing.T) {
 	f := newBotGroupFixture(t, "supergroup", 0)
 	f.join()
+	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name   string
 		update Row

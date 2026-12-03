@@ -46,6 +46,9 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO ts_settings(name,value) VALUES('site_name','Upgrade fixture')"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec("INSERT INTO ts_bot_groups(bot_id,chat_id,title,ad_keywords,allow_domains,welcome_enabled,welcome_template,created_at,updated_at) VALUES(1,-42,'Upgrade test','','',0,?,?,?)", "自定义欢迎 {{mention}}", now(), now()); err != nil {
+		t.Fatal(err)
+	}
 
 	csrf := randomHex(24)
 	createSession := func(name string, super bool) string {
@@ -117,6 +120,20 @@ func TestDatabaseUpgrade(t *testing.T) {
 		if status.CurrentVersion != target || status.TargetVersion != target || !status.UpToDate || status.Running || status.PendingVersions == nil || len(status.PendingVersions) != 0 {
 			t.Fatalf("unexpected completed migration status: %+v", status)
 		}
+	}
+	var welcomeEnabled bool
+	var welcomeTemplate string
+	if err := db.QueryRow("SELECT welcome_enabled,welcome_template FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" {
+		t.Fatalf("upgrade should enable group welcome while retaining its customized template: %t, %q, %v", welcomeEnabled, welcomeTemplate, err)
+	}
+	if _, err := db.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.migrate(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled); err != nil || welcomeEnabled {
+		t.Fatalf("subsequent migration must retain explicit welcome settings: %t, %v", welcomeEnabled, err)
 	}
 	var installRows, auditRows int
 	var siteName, passwordHash string

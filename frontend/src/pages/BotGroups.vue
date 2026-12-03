@@ -47,7 +47,7 @@ const defaults: Record<string, any> = {
   join_timeout_seconds: 180,
   join_max_attempts: 3,
   join_failure_action: "mute",
-  welcome_enabled: 0,
+  welcome_enabled: 1,
   welcome_template: "",
 };
 const labels: Record<string, string> = {
