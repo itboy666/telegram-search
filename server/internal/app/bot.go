@@ -41,50 +41,64 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 	if e != nil || handled {
 		return e
 	}
-	handled, e = a.Moderate(ctx, m, botID)
-	if e != nil {
-		return e
-	}
-	if handled || u["edited_message"] != nil {
-		return nil
-	}
 	chat := object(m["chat"])
 	chatID := integer(chat["id"])
 	from := object(m["from"])
 	text := strings.TrimSpace(str(m["text"]))
-	if !slices.Contains([]string{"private", "group", "supergroup"}, str(chat["type"])) || boolean(m["is_automatic_forward"]) || boolean(from["is_bot"]) {
-		return nil
-	}
-	if m["sender_chat"] != nil || integer(from["id"]) <= 0 {
-		return nil
-	}
-	if chatID < 0 {
-		allowed, e := a.GroupSearchAllowed(botID, chatID, integer(from["id"]))
-		if e != nil || !allowed {
-			return e
-		}
-	}
+	validSender := slices.Contains([]string{"private", "group", "supergroup"}, str(chat["type"])) &&
+		!boolean(m["is_automatic_forward"]) && !boolean(from["is_bot"]) &&
+		m["sender_chat"] == nil && integer(from["id"]) > 0
 	command, arg := "", text
+	otherBot := false
 	if strings.HasPrefix(text, "/") {
 		boundary := strings.IndexFunc(text, unicode.IsSpace)
 		if boundary < 0 {
 			boundary = len(text)
 		}
 		head := strings.SplitN(strings.TrimPrefix(text[:boundary], "/"), "@", 2)
-		if len(head) > 1 && !strings.EqualFold(head[1], str(bot["username"])) {
-			return nil
-		}
+		otherBot = len(head) > 1 && !strings.EqualFold(head[1], str(bot["username"]))
 		command = strings.ToLower(head[0])
 		arg = strings.TrimSpace(text[boundary:])
 		if command == "submit" {
 			command = "add"
 		}
 	}
+	if u["edited_message"] == nil && validSender && !otherBot && chatID < 0 && botGroupAdminCommand(command) {
+		// Configuration can be reached by a recorded inviter before admission
+		// verification or ordinary-message length rules would block a command.
+		err := a.GroupCommand(ctx, m, botID, command, arg)
+		var de *DomainError
+		if errors.As(err, &de) {
+			return a.securitySend(ctx, m, de.Message)
+		}
+		return err
+	}
+	handled, e = a.Moderate(ctx, m, botID)
+	if e != nil || handled || u["edited_message"] != nil || !validSender || otherBot {
+		return e
+	}
 	if !botCommandAllowed(command, str(chat["type"])) {
 		return nil
 	}
 	if str(chat["type"]) == "private" && (chatID <= 0 || chatID != integer(from["id"])) {
 		return nil
+	}
+	if chatID < 0 {
+		if text == "" {
+			return nil
+		}
+		if e = a.requireGroupSearchPermissions(ctx, botID, chat); e != nil {
+			var de *DomainError
+			if errors.As(e, &de) && (command == "" || command == "search") && botSearchTooLong(arg) {
+				_, lengthErr := a.rejectLongBotSearch(ctx, m, botID, arg)
+				return lengthErr
+			}
+			return a.groupSearchPermissionNotice(ctx, m, botID, command, e)
+		}
+		allowed, e := a.GroupSearchAllowed(botID, chatID, integer(from["id"]))
+		if e != nil || !allowed {
+			return e
+		}
 	}
 	ctx = botPrivateTurn(ctx, botID, m, from, false)
 	if botDisposableCommand(command, arg) {
@@ -99,9 +113,6 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		}
 		if command == "start" && strings.HasPrefix(arg, "join_") && chatID > 0 {
 			return a.JoinVerificationStart(ctx, m, botID, strings.TrimPrefix(arg, "join_"))
-		}
-		if chatID < 0 && botGroupAdminCommand(command) {
-			return a.GroupCommand(ctx, m, botID, command, arg)
 		}
 		if handled, e := a.JoinVerificationText(ctx, m, botID); e != nil || handled {
 			return e
@@ -227,6 +238,9 @@ func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error
 	from := object(m["from"])
 	chat := integer(object(m["chat"])["id"])
 	if chat < 0 {
+		if e := a.requireGroupSearchPermissions(ctx, botID, object(m["chat"])); e != nil {
+			return e
+		}
 		allowed, e := a.GroupSearchAllowed(botID, chat, integer(from["id"]))
 		if e != nil {
 			return e
@@ -420,8 +434,12 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 		return a.confirmTelegramAuth(ctx, cb)
 	}
 	if strings.HasPrefix(data, "v:") {
-		chat := integer(object(object(cb["message"])["chat"])["id"])
+		chatRow := object(object(cb["message"])["chat"])
+		chat := integer(chatRow["id"])
 		if chat < 0 {
+			if e := a.requireGroupSearchPermissions(ctx, botID, chatRow); e != nil {
+				return e
+			}
 			allowed, e := a.GroupSearchAllowed(botID, chat, integer(object(cb["from"])["id"]))
 			if e != nil {
 				return e
@@ -462,6 +480,10 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 		return a.answerCallback(ctx, cb, "这个按钮不属于当前消息。", true)
 	}
 	if integer(s["chat_id"]) < 0 {
+		if e := a.requireGroupSearchPermissions(ctx, botID, object(m["chat"])); e != nil {
+			// The update dispatcher displays authorization errors as callback alerts.
+			return e
+		}
 		allowed, e := a.GroupSearchAllowed(botID, integer(s["chat_id"]), integer(from["id"]))
 		if e != nil {
 			return e

@@ -54,8 +54,11 @@ const labels: Record<string, string> = {
   bot_id: "机器人 ID",
   chat_id: "Telegram 群 ID",
   inviter_id: "邀请人 ID",
-  updated_by: "最近配置的 Telegram 管理员",
+  updated_by: "最近配置的 Telegram 用户 ID",
   status: "机器人群身份",
+  search_ready: "搜索授权",
+  missing_rights: "待补充权限",
+  rights_checked_at: "最近权限检查",
   can_delete: "删除消息权限",
   can_restrict: "限制成员权限",
   blocked_count: "已删除消息数",
@@ -84,6 +87,35 @@ const canSave = computed(() => Object.keys(form).some(write));
 const joinEnabled = computed(
   () => form.join_verify_mode && form.join_verify_mode !== "off",
 );
+const rightsTimeFormat = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+function groupFact(row: Record<string, any>, key: string) {
+  const value = row[key];
+  switch (key) {
+    case "status":
+      return groupIdentity[value] || value || "—";
+    case "search_ready":
+      return Number(value) === 1 ? "上次检查已授权" : "搜索暂不可用";
+    case "missing_rights":
+      return value || "—";
+    case "rights_checked_at":
+      return Number(value) > 0
+        ? rightsTimeFormat.format(new Date(Number(value) * 1000))
+        : "尚未检查";
+    case "can_delete":
+    case "can_restrict":
+      return value ? "已授权" : "未确认 / 无权限";
+    default:
+      return key.endsWith("_at") ? dateTime(value) : (value ?? "—");
+  }
+}
 function search() {
   filters.page = 1;
   load();
@@ -177,8 +209,9 @@ onMounted(load);
         <div>
           <strong>统一管理，按群设置</strong>
           <p>
-            将机器人设为群管理员，再通过群命令
-            <code>/groupsettings</code> 或本页配置。
+            群搜索需要将机器人设为管理员，并开启该群所有适用的管理员权限。
+            群主、当前管理员及仍在群内的机器人邀请人可以使用
+            <code>/groupsettings</code> 配置本群。
           </p>
         </div>
       </div>
@@ -234,6 +267,30 @@ onMounted(load);
           label="Telegram 群 ID"
           min-width="160"
         />
+        <el-table-column
+          v-if="read('search_ready') || read('missing_rights')"
+          label="搜索授权"
+          min-width="176"
+        >
+          <template #default="{ row }">
+            <div class="group-search-rights">
+              <el-tag
+                v-if="read('search_ready')"
+                :type="Number(row.search_ready) === 1 ? 'success' : 'warning'"
+                effect="plain"
+              >{{ groupFact(row, "search_ready") }}</el-tag>
+              <span
+                v-if="read('missing_rights') && row.missing_rights"
+                class="group-rights-summary"
+                :title="row.missing_rights"
+              >{{ row.missing_rights }}</span>
+              <span
+                v-else-if="!read('search_ready')"
+                class="group-rights-summary"
+              >—</span>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column
           v-if="read('verify_mode')"
           label="搜索验证"
@@ -346,6 +403,14 @@ onMounted(load);
           </p>
         </div>
       </div>
+      <el-alert
+        v-if="read('search_ready') && Number(current.search_ready) !== 1"
+        title="群搜索暂不可用"
+        description="请在 Telegram 群中将机器人设置为管理员，开启所有适用的管理员权限，然后使用 /groupsettings 检查。"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
       <details class="group-details">
         <summary>群资料与权限状态</summary>
         <dl class="group-facts">
@@ -353,17 +418,7 @@ onMounted(load);
             ><template v-if="read(key)">
               <dt>{{ label }}</dt>
               <dd>
-                {{
-                  key === "status"
-                    ? groupIdentity[current[key]] || current[key]
-                    : ["can_delete", "can_restrict"].includes(key)
-                      ? current[key]
-                        ? "已授权"
-                        : "未确认 / 无权限"
-                      : key.endsWith("_at")
-                        ? dateTime(current[key])
-                        : (current[key] ?? "—")
-                }}
+                {{ groupFact(current, key) }}
               </dd>
             </template></template
           >
@@ -791,6 +846,21 @@ onMounted(load);
   flex-wrap: wrap;
   gap: 8px;
   padding: 8px 0;
+}
+.group-search-rights {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+}
+.group-rights-summary {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
 }
 .policy-value {
   color: var(--muted);

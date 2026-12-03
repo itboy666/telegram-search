@@ -20,6 +20,22 @@ type botGroupFixture struct {
 	resourceIDs     []int64
 	updateIDs       []int64
 	nextMessage     int64
+	botMember       Row
+}
+
+func fullGroupBotMember(bot Row, status string) Row {
+	member := Row{"status": status, "user": Row{"id": bot["id"], "is_bot": true}}
+	if status == "administrator" {
+		for _, key := range []string{
+			"can_manage_chat", "can_change_info", "can_delete_messages", "can_invite_users",
+			"can_restrict_members", "can_pin_messages", "can_promote_members", "can_manage_video_chats",
+			"can_manage_topics", "can_post_stories", "can_edit_stories", "can_delete_stories", "can_manage_tags",
+			"can_send_welcome_messages",
+		} {
+			member[key] = true
+		}
+	}
+	return member
 }
 
 func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFixture {
@@ -39,6 +55,10 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 		chat:    Row{"id": -id, "type": chatType, "title": "Go isolated group fixture"},
 		from:    Row{"id": id, "first_name": "Group fixture", "is_bot": false},
 		keyword: "服务器_" + randomHex(6),
+	}
+	f.botMember = fullGroupBotMember(bot, "administrator")
+	if thread != 0 && chatType == "supergroup" {
+		f.chat["is_forum"] = true
 	}
 	t.Cleanup(func() {
 		botID, chatID, tgID := integer(f.bot["id"]), integer(f.chat["id"]), integer(f.from["id"])
@@ -76,6 +96,8 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 		for _, key := range []string{
 			"bot:" + str(tgID), "bot-callback:" + str(tgID),
 			fmt.Sprintf("group-welcome:%d:%d", botID, chatID),
+			fmt.Sprintf("group-config:%d:%d:%d", botID, chatID, tgID),
+			fmt.Sprintf("group-rights-notice:%d:%d", botID, chatID),
 			fmt.Sprintf("guard-search:%d:%d", botID, tgID),
 			fmt.Sprintf("guard-chat:%d:%d", botID, chatID),
 			fmt.Sprintf("guard-issue:%d:%d:%d", botID, chatID, tgID),
@@ -101,7 +123,12 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 			f.nextMessage++
 			return Row{"message_id": f.nextMessage}, nil
 		case "getChatMember":
+			if integer(p["user_id"]) == integer(f.bot["id"]) {
+				return f.botMember, nil
+			}
 			return Row{"status": "member"}, nil
+		case "getChat":
+			return f.chat, nil
 		default:
 			return Row{"ok": true}, nil
 		}
@@ -131,13 +158,15 @@ func (f *botGroupFixture) join() {
 func (f *botGroupFixture) joinAs(status string) {
 	f.t.Helper()
 	admin := status == "administrator"
+	f.botMember = fullGroupBotMember(f.bot, status)
 	f.update(Row{"my_chat_member": Row{
 		"chat": f.chat, "from": f.from,
 		"old_chat_member": Row{"status": "left", "user": Row{"id": f.bot["id"], "is_bot": true}},
-		"new_chat_member": Row{"status": status, "user": Row{"id": f.bot["id"], "is_bot": true}, "can_delete_messages": admin},
+		"new_chat_member": f.botMember,
 	}})
 	group, err := one(f.a.DB, "SELECT * FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"])
-	if err != nil || group == nil || integer(group["inviter_id"]) != integer(f.from["id"]) || str(group["status"]) != status || boolean(group["can_delete"]) != admin {
+	if err != nil || group == nil || integer(group["inviter_id"]) != integer(f.from["id"]) ||
+		str(group["status"]) != status || boolean(group["can_delete"]) != admin || boolean(group["search_ready"]) != admin {
 		f.t.Fatal("membership event did not persist the group and inviter", err)
 	}
 	if len(f.calls) != 1 || str(f.calls[0]["method"]) != "sendMessage" || integer(object(f.calls[0]["params"])["chat_id"]) != integer(f.chat["id"]) {
@@ -147,16 +176,20 @@ func (f *botGroupFixture) joinAs(status string) {
 	f.calls = nil
 }
 
-func assertBotGroupWelcome(t *testing.T, text string, admin bool) {
+func assertBotGroupWelcome(t *testing.T, text string, ready bool) {
 	t.Helper()
-	for _, required := range []string{"服务器", "无需输入 /search", "回复对应消息", "仅限发起搜索的人操作", "/groupsettings", "/captcha emoji", "/ads on", "/flood on"} {
+	requiredText := []string{"管理员", "/groupsettings"}
+	if ready {
+		requiredText = append(requiredText, "服务器", "无需输入 /search", "回复对应消息", "/captcha emoji", "/ads on", "/flood on")
+	}
+	for _, required := range requiredText {
 		if !strings.Contains(text, required) {
 			t.Fatalf("membership welcome omitted %q", required)
 		}
 	}
 	for _, hint := range []string{"BotFather", "/setprivacy", "群隐私模式", "重新添加机器人入群"} {
-		if strings.Contains(text, hint) == admin {
-			t.Fatalf("privacy hint %q present=%t for administrator=%t", hint, strings.Contains(text, hint), admin)
+		if strings.Contains(text, hint) {
+			t.Fatalf("obsolete privacy hint %q present after administrator requirement", hint)
 		}
 	}
 }
@@ -164,8 +197,40 @@ func assertBotGroupWelcome(t *testing.T, text string, admin bool) {
 func TestBotGroupSearchWelcome(t *testing.T) {
 	for _, status := range []string{"member", "administrator"} {
 		t.Run(status, func(t *testing.T) {
-			assertBotGroupWelcome(t, groupSearchWelcome(status), status == "administrator")
+			missing := groupAdminMissingRights(Row{"type": "supergroup"}, fullGroupBotMember(Row{"id": 1}, status))
+			text := groupSearchWelcome(missing)
+			assertBotGroupWelcome(t, text, status == "administrator")
+			for _, permission := range missing {
+				if !strings.Contains(text, permission) {
+					t.Fatalf("incomplete group welcome omitted missing permission %q", permission)
+				}
+			}
 		})
+	}
+}
+
+func TestBotGroupSearchRequiresFullAdminRights(t *testing.T) {
+	bot := Row{"id": 1}
+	for _, chat := range []Row{{"type": "group"}, {"type": "supergroup"}, {"type": "supergroup", "is_forum": true}} {
+		member := fullGroupBotMember(bot, "administrator")
+		if missing := groupAdminMissingRights(chat, member); len(missing) != 0 {
+			t.Fatalf("full group administrator unexpectedly lacks permissions: %v", missing)
+		}
+		if missing := groupAdminMissingRights(chat, fullGroupBotMember(bot, "member")); len(missing) == 0 {
+			t.Fatal("ordinary group member satisfies administrator requirement")
+		}
+		for _, right := range []string{"can_manage_chat", "can_delete_messages", "can_manage_video_chats",
+			"can_restrict_members", "can_promote_members", "can_change_info", "can_invite_users", "can_pin_messages",
+			"can_manage_tags", "can_send_welcome_messages", "can_post_stories", "can_edit_stories", "can_delete_stories"} {
+			incomplete := catalogMerge(member, Row{right: false})
+			if missing := groupAdminMissingRights(chat, incomplete); len(missing) == 0 {
+				t.Fatalf("administrator without %s was accepted in %v", right, chat)
+			}
+		}
+		member["can_manage_topics"] = false
+		if missing := groupAdminMissingRights(chat, member); (len(missing) > 0) != boolean(chat["is_forum"]) {
+			t.Fatalf("topic permission does not match group type: %v, %v", chat, missing)
+		}
 	}
 }
 
@@ -226,28 +291,56 @@ func TestBotGroupPersonalCommandsAndMenuIsolation(t *testing.T) {
 func TestBotGroupCommandRolesRemainEnforced(t *testing.T) {
 	f := newBotGroupFixture(t, "supergroup", 0)
 	f.join()
-	key := fmt.Sprintf("group-config:%v:%v:%v", f.bot["id"], f.chat["id"], f.from["id"])
-	t.Cleanup(func() { _, _ = f.a.DB.Exec("DELETE FROM ts_rate_limits WHERE bucket=?", key) })
+	other := Row{"id": integer(f.from["id"]) + 1, "first_name": "Another fixture"}
+	t.Cleanup(func() {
+		for _, key := range []string{
+			fmt.Sprintf("group-config:%v:%v:%v", f.bot["id"], f.chat["id"], other["id"]),
+			"bot:" + str(other["id"]),
+		} {
+			_, _ = f.a.DB.Exec("DELETE FROM ts_rate_limits WHERE bucket=?", key)
+		}
+	})
 	transport := f.a.TelegramCall
 	role := "member"
 	f.a.TelegramCall = func(ctx context.Context, method string, params Row) (Row, error) {
-		if method == "getChatMember" {
+		if method == "getChatMember" && integer(params["user_id"]) != integer(f.bot["id"]) {
 			f.calls = append(f.calls, Row{"method": method, "params": decode(encode(params))})
 			return Row{"status": role}, nil
 		}
 		return transport(ctx, method, params)
 	}
-	for _, command := range []string{"/groupsettings", "/ads on"} {
+	for _, command := range []string{"/groupsettings", "/welcome off"} {
 		f.calls = nil
-		f.update(Row{"message": catalogMerge(f.message(), Row{"text": command})})
-		if len(f.calls) != 2 || str(f.calls[0]["method"]) != "getChatMember" || !strings.Contains(str(object(f.calls[1]["params"])["text"]), "只有本群群主和当前管理员") {
+		f.update(Row{"message": catalogMerge(f.message(), Row{"text": command, "from": other})})
+		if !strings.Contains(f.lastMessage(), "管理员") || !strings.Contains(f.lastMessage(), "邀请") || !f.welcomeEnabled() {
 			t.Fatal("ordinary member bypassed group management authorization")
 		}
 	}
+	// The inviter remains authorized while an ordinary member of this group.
+	f.calls = nil
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/welcome off"})})
+	if f.welcomeEnabled() || !strings.Contains(f.lastMessage(), "已保存") {
+		t.Fatal("the ordinary-member inviter could not change group settings")
+	}
+	role, f.calls = "left", nil
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/welcome on"})})
+	if f.welcomeEnabled() {
+		t.Fatal("inviter who left the group modified its settings")
+	}
 	role, f.calls = "administrator", nil
-	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/groupsettings"})})
-	if len(f.calls) != 2 || str(f.calls[0]["method"]) != "getChatMember" || !strings.Contains(str(object(f.calls[1]["params"])["text"]), "本群安全设置") {
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/groupsettings", "from": other})})
+	if !strings.Contains(f.lastMessage(), "本群安全设置") {
 		t.Fatal("administrator lost access to existing group management")
+	}
+	f.calls = nil
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/welcome on", "from": other})})
+	if !f.welcomeEnabled() || !strings.Contains(f.lastMessage(), "已保存") {
+		t.Fatal("administrator could not change group settings")
+	}
+	role, f.calls = "creator", nil
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/welcome off", "from": other})})
+	if f.welcomeEnabled() || !strings.Contains(f.lastMessage(), "已保存") {
+		t.Fatal("group owner could not change group settings")
 	}
 	// Hand-typed group commands in private cannot open group configuration.
 	f.calls = nil
@@ -259,6 +352,26 @@ func TestBotGroupCommandRolesRemainEnforced(t *testing.T) {
 	}
 }
 
+func (f *botGroupFixture) lastMessage() string {
+	f.t.Helper()
+	for i := len(f.calls) - 1; i >= 0; i-- {
+		if str(f.calls[i]["method"]) == "sendMessage" {
+			return str(object(f.calls[i]["params"])["text"])
+		}
+	}
+	f.t.Fatal("expected a Telegram message")
+	return ""
+}
+
+func (f *botGroupFixture) welcomeEnabled() bool {
+	f.t.Helper()
+	row, err := one(f.a.DB, "SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"])
+	if err != nil || row == nil {
+		f.t.Fatalf("could not read group welcome setting: %v", err)
+	}
+	return boolean(row["welcome_enabled"])
+}
+
 func TestBotGroupMembershipWelcome(t *testing.T) {
 	for _, kind := range []string{"group", "supergroup"} {
 		for _, status := range []string{"member", "administrator"} {
@@ -268,8 +381,8 @@ func TestBotGroupMembershipWelcome(t *testing.T) {
 				// Membership refreshes must update status without repeating onboarding.
 				f.update(Row{"my_chat_member": Row{
 					"chat": f.chat, "from": f.from,
-					"old_chat_member": Row{"status": status, "user": Row{"id": f.bot["id"], "is_bot": true}},
-					"new_chat_member": Row{"status": status, "user": Row{"id": f.bot["id"], "is_bot": true}, "can_delete_messages": status == "administrator"},
+					"old_chat_member": f.botMember,
+					"new_chat_member": f.botMember,
 				}})
 				if len(f.calls) != 0 {
 					t.Fatal("unchanged membership repeated the welcome")
@@ -366,6 +479,107 @@ func TestBotGroupPlainKeywordFlow(t *testing.T) {
 				t.Fatal("owner pagination edited another message or did not advance")
 			}
 		})
+	}
+}
+
+func TestBotGroupSearchSuspendsAndRecoversWithPermissions(t *testing.T) {
+	f := newBotGroupFixture(t, "supergroup", 77)
+	f.joinAs("member")
+	f.seedResources()
+	for _, text := range []string{f.keyword, "/search " + f.keyword, "/discover"} {
+		f.calls = nil
+		f.update(Row{"message": catalogMerge(f.message(), Row{"text": text})})
+	}
+	if count, err := cCount(f.a.DB, "SELECT COUNT(*) FROM ts_bot_sessions WHERE chat_id=?", f.chat["id"]); err != nil || count != 0 {
+		t.Fatal("group with an ordinary bot account performed a search", count, err)
+	}
+	f.trustIfRequired()
+	replaceRights := func(member Row) {
+		t.Helper()
+		old := f.botMember
+		f.botMember = member
+		f.calls = nil
+		f.update(Row{"my_chat_member": Row{
+			"chat": f.chat, "from": f.from, "old_chat_member": old, "new_chat_member": member,
+		}})
+		f.calls = nil
+	}
+	replaceRights(catalogMerge(fullGroupBotMember(f.bot, "administrator"), Row{"can_invite_users": false}))
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/search " + f.keyword})})
+	if count, err := cCount(f.a.DB, "SELECT COUNT(*) FROM ts_bot_sessions WHERE chat_id=?", f.chat["id"]); err != nil || count != 0 {
+		t.Fatal("incomplete administrator performed a search", count, err)
+	}
+	replaceRights(fullGroupBotMember(f.bot, "administrator"))
+	f.update(Row{"message": f.message()})
+	if len(f.calls) == 0 {
+		t.Fatal("restored administrator rights did not allow search")
+	}
+	f.assertSearchReply(object(f.calls[len(f.calls)-1]["params"]))
+	session := f.session()
+	// Revocation must stop page turns as well as fresh search, including when
+	// the original result's search session would otherwise still be valid.
+	replaceRights(catalogMerge(fullGroupBotMember(f.bot, "administrator"), Row{"can_pin_messages": false}))
+	f.update(Row{"callback_query": Row{
+		"id": "permission-revoked-fixture", "data": "s:" + str(session["id"]) + ":1:p2",
+		"from": f.from, "message": Row{"chat": f.chat, "message_id": session["message_id"], "message_thread_id": f.thread},
+	}})
+	if len(f.calls) != 1 || str(f.calls[0]["method"]) != "answerCallbackQuery" ||
+		!boolean(object(f.calls[0]["params"])["show_alert"]) || integer(f.session()["revision"]) != 1 {
+		t.Fatal("search page was not locked after a bot administrator permission was revoked")
+	}
+	replaceRights(fullGroupBotMember(f.bot, "administrator"))
+	f.update(Row{"callback_query": Row{
+		"id": "permission-restored-fixture", "data": "s:" + str(session["id"]) + ":1:p2",
+		"from": f.from, "message": Row{"chat": f.chat, "message_id": session["message_id"], "message_thread_id": f.thread},
+	}})
+	if integer(f.session()["revision"]) != 2 || integer(f.session()["page"]) != 2 {
+		t.Fatal("search did not recover after full administrator permission was restored")
+	}
+}
+
+func TestBotGroupSearchRefreshesStalePermissionsFailClosed(t *testing.T) {
+	f := newBotGroupFixture(t, "supergroup", 0)
+	f.join()
+	ctx := context.Background()
+	botID := integer(f.bot["id"])
+	if err := f.a.requireGroupSearchPermissions(ctx, botID, f.chat); err != nil || len(f.calls) != 0 {
+		t.Fatal("fresh permission event should satisfy the check without Telegram roundtrip", err)
+	}
+	expire := func() {
+		t.Helper()
+		if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET rights_checked_at=0 WHERE bot_id=? AND chat_id=?", botID, f.chat["id"]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expire()
+	transport := f.a.TelegramCall
+	f.a.TelegramCall = func(ctx context.Context, method string, params Row) (Row, error) {
+		if method == "getChatMember" && integer(params["user_id"]) == botID {
+			f.calls = append(f.calls, Row{"method": method, "params": decode(encode(params))})
+			return nil, errors.New("fixture network unavailable")
+		}
+		return transport(ctx, method, params)
+	}
+	if err := f.a.requireGroupSearchPermissions(ctx, botID, f.chat); err == nil {
+		t.Fatal("expired permissions permitted search during Telegram API failure")
+	}
+	if len(f.calls) == 0 || str(f.calls[len(f.calls)-1]["method"]) != "getChatMember" {
+		t.Fatal("expired group administrator permissions were not refreshed")
+	}
+	f.a.TelegramCall = transport
+	f.botMember = catalogMerge(fullGroupBotMember(f.bot, "administrator"), Row{"can_delete_messages": false})
+	expire()
+	if err := f.a.requireGroupSearchPermissions(ctx, botID, f.chat); err == nil {
+		t.Fatal("live administrator rights loss was not enforced")
+	}
+	row, err := one(f.a.DB, "SELECT search_ready,missing_rights FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, f.chat["id"])
+	if err != nil || boolean(row["search_ready"]) || strings.TrimSpace(str(row["missing_rights"])) == "" {
+		t.Fatal("missing permissions were not persisted", err)
+	}
+	f.botMember = fullGroupBotMember(f.bot, "administrator")
+	expire()
+	if err := f.a.requireGroupSearchPermissions(ctx, botID, f.chat); err != nil {
+		t.Fatal("restored administrator permissions were not accepted", err)
 	}
 }
 

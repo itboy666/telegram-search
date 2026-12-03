@@ -36,8 +36,10 @@ func TestDatabaseUpgrade(t *testing.T) {
 	a.Register()
 	handler := a.Handler()
 	target := migrationVersions[len(migrationVersions)-1]
-	previous := migrationVersions[len(migrationVersions)-2]
-	if _, err = db.Exec("DELETE FROM ts_schema_migrations WHERE version=?", target); err != nil {
+	welcomeIndex := slices.Index(migrationVersions, groupWelcomeMigration)
+	previous := migrationVersions[welcomeIndex-1]
+	pending := migrationVersions[welcomeIndex:]
+	if _, err = db.Exec("DELETE FROM ts_schema_migrations WHERE version IN (?,?)", groupWelcomeMigration, target); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("DROP TABLE ts_installation"); err != nil {
@@ -102,7 +104,7 @@ func TestDatabaseUpgrade(t *testing.T) {
 	call("POST", superToken, "", "{}", 403)
 	call("POST", superToken, csrf, `{"version":"arbitrary"}`, 422)
 	status := call("GET", superToken, "", "", 200)
-	if status.CurrentVersion != previous || status.TargetVersion != target || status.UpToDate || status.Running || !slices.Equal(status.PendingVersions, []string{target}) {
+	if status.CurrentVersion != previous || status.TargetVersion != target || status.UpToDate || status.Running || !slices.Equal(status.PendingVersions, pending) {
 		t.Fatalf("unexpected pending migration status: %+v", status)
 	}
 	if err := a.withMigrationLock(ctx, 0, func(*sql.Conn) error {
@@ -121,9 +123,9 @@ func TestDatabaseUpgrade(t *testing.T) {
 			t.Fatalf("unexpected completed migration status: %+v", status)
 		}
 	}
-	var welcomeEnabled bool
+	var welcomeEnabled, searchReady bool
 	var welcomeTemplate string
-	if err := db.QueryRow("SELECT welcome_enabled,welcome_template FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" {
+	if err := db.QueryRow("SELECT welcome_enabled,welcome_template,search_ready FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate, &searchReady); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" || searchReady {
 		t.Fatalf("upgrade should enable group welcome while retaining its customized template: %t, %q, %v", welcomeEnabled, welcomeTemplate, err)
 	}
 	if _, err := db.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {

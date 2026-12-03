@@ -634,9 +634,7 @@ func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 	if err != nil {
 		return err
 	}
-	canDelete := status == "administrator" && (str(chat["type"]) == "group" || boolean(member["can_delete_messages"]))
-	canRestrict := status == "administrator" && str(chat["type"]) == "supergroup" && boolean(member["can_restrict_members"])
-	_, err = a.DB.Exec("UPDATE ts_bot_groups SET status=?,can_delete=?,can_restrict=?,last_error='',updated_at=? WHERE id=?", status, canDelete, canRestrict, now(), group["id"])
+	missing, err := a.saveGroupSearchPermissions(botID, chat, member)
 	if err != nil {
 		return err
 	}
@@ -647,22 +645,30 @@ func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 		}
 	}
 	if joined && a.RateLimit(fmt.Sprintf("group-welcome:%d:%v", botID, chat["id"]), 1, 300) == nil {
-		_, err = a.Telegram(ctx, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(status)})
+		_, err = a.Telegram(ctx, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(missing)})
+	} else if !joined && groupPresent(member) && boolean(group["search_ready"]) != (len(missing) == 0) {
+		text := groupRightsMessage(strings.Join(missing, "、"))
+		if len(missing) == 0 {
+			text = "✅ 管理员权限已完整授权，群搜索已开启。直接发送关键词即可搜索。"
+		}
+		_, err = a.Telegram(ctx, "sendMessage", Row{"chat_id": chat["id"], "text": text})
 	}
 	return err
 }
 
-func groupSearchWelcome(status string) string {
-	text := "已加入本群。\n\n直接发送关键词，例如：服务器，即可搜索，无需输入 /search。结果会回复对应消息，翻页和筛选仅限发起搜索的人操作。"
-	if status != "administrator" {
-		text += "\n\n普通关键词没有回复？请机器人所有者在 BotFather 使用 /setprivacy 关闭群隐私模式，再重新添加机器人入群。群管理员身份的机器人可直接接收普通群消息。设置完成前，也可以回复本消息发送关键词。"
+func groupSearchWelcome(missing []string) string {
+	text := "已加入本群。\n\n"
+	if len(missing) > 0 {
+		text += groupRightsMessage(strings.Join(missing, "、"))
+	} else {
+		text += "✅ 群搜索已开启。直接发送关键词，例如：服务器，即可搜索，无需输入 /search。结果会回复对应消息。"
 	}
-	return text + "\n\n群主和当前管理员可发送 /groupsettings 配置群管理。\n/captcha emoji 搜索验证\n/joinverify emoji 新人入群验证\n/maxlength 200 限制消息字符数\n/welcome on 开启入群欢迎\n/ads on 拦截普通成员链接\n/flood on 开启防刷屏\n\n内容拦截需要删除消息权限；新人验证需要超级群组及限制成员权限。"
+	return text + "\n\n邀请机器人入群的人、群主和当前管理员可发送 /groupsettings 查看及配置本群设置。\n/captcha emoji 搜索验证\n/joinverify emoji 新人入群验证\n/maxlength 200 限制消息字符数\n/welcome on 开启入群欢迎\n/ads on 拦截普通成员链接\n/flood on 开启防刷屏"
 }
 func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, argument string) error {
 	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
 	if chat >= 0 {
-		return a.securitySend(ctx, m, "请在要管理的群里发送 /groupsettings。仅群主及当前管理员可以配置。")
+		return a.securitySend(ctx, m, "请在要管理的群里发送 /groupsettings。仅邀请人、群主及当前管理员可以配置。")
 	}
 	if err := a.RateLimit(fmt.Sprintf("group-config:%d:%d:%d", botID, chat, user), 6, 60); err != nil {
 		return err
@@ -671,14 +677,23 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	if len(object(m["sender_chat"])) > 0 {
 		return catalogErr(403, "请使用个人身份发送群管理命令。")
 	}
+	row, err := one(a.DB, "SELECT * FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, chat)
+	if err != nil {
+		return err
+	}
 	member, err := a.Telegram(ctx, "getChatMember", Row{"chat_id": chat, "user_id": user})
 	if err != nil {
 		return catalogErr(403, "暂时无法确认管理员身份，请将机器人设为群管理员后重试。")
 	}
-	if str(member["status"]) != "creator" && str(member["status"]) != "administrator" {
-		return catalogErr(403, "只有本群群主和当前管理员可以修改群设置。")
+	inviter := row != nil && user > 0 && integer(row["inviter_id"]) == user && groupPresent(member)
+	if !inviter && str(member["status"]) != "creator" && str(member["status"]) != "administrator" {
+		return catalogErr(403, "只有邀请机器人入群的人、本群群主和当前管理员可以修改群设置。")
 	}
-	row, err := a.rememberSecurityGroup(botID, object(m["chat"]), 0)
+	row, err = a.rememberSecurityGroup(botID, object(m["chat"]), 0)
+	if err != nil {
+		return err
+	}
+	missing, err := a.refreshGroupSearchPermissions(ctx, botID, object(m["chat"]))
 	if err != nil {
 		return err
 	}
@@ -754,7 +769,11 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	if len(changes) > 0 {
 		title = "群设置已保存"
 	}
-	text := fmt.Sprintf("%s\n\n搜索验证：%s\n来源：%s\n新人验证：%s（%d 秒，最多 %d 次）\n消息字数上限：%d（0 关闭）\n入群欢迎：%t\n媒体拦截：%t，转发拦截：%t\n广告规则：%s\n防刷屏：%s\n\n/captcha emoji（off / button / text / math / sequence / random / inherit）\n/joinverify emoji（off / button / text / math / sequence / random）\n/maxlength 200（0–4096）\n/welcome on|off\n/media on|off\n/forwards on|off\n/ads on（off / links / keywords / strict）\n/adwords 关键词一|关键词二\n/allowdomain example.com|example.org\n/flood on（off 或 4–30）\n\n新人验证独立于搜索验证，禁言后在机器人私聊回答。adwords、allowdomain 使用 clear 清空。群主与管理员免拦截。", title, securityModeNames[str(p["mode"])], origin, securityModeNames[str(row["join_verify_mode"])], integer(row["join_timeout_seconds"]), integer(row["join_max_attempts"]), integer(row["message_max_chars"]), boolean(row["welcome_enabled"]), boolean(row["block_media"]), boolean(row["block_forwards"]), map[string]string{"off": "关闭", "links": "拦截链接", "keywords": "拦截关键词", "strict": "链接及关键词"}[str(row["ad_mode"])], flood)
+	rights := "群搜索：已开启（管理员权限完整）"
+	if missing != "" {
+		rights = groupRightsMessage(missing)
+	}
+	text := fmt.Sprintf("%s\n\n%s\n\n搜索验证：%s\n来源：%s\n新人验证：%s（%d 秒，最多 %d 次）\n消息字数上限：%d（0 关闭）\n入群欢迎：%t\n媒体拦截：%t，转发拦截：%t\n广告规则：%s\n防刷屏：%s\n\n/captcha emoji（off / button / text / math / sequence / random / inherit）\n/joinverify emoji（off / button / text / math / sequence / random）\n/maxlength 200（0–4096）\n/welcome on|off\n/media on|off\n/forwards on|off\n/ads on（off / links / keywords / strict）\n/adwords 关键词一|关键词二\n/allowdomain example.com|example.org\n/flood on（off 或 4–30）\n\n新人验证独立于搜索验证，禁言后在机器人私聊回答。adwords、allowdomain 使用 clear 清空。群主与管理员免拦截。", title, rights, securityModeNames[str(p["mode"])], origin, securityModeNames[str(row["join_verify_mode"])], integer(row["join_timeout_seconds"]), integer(row["join_max_attempts"]), integer(row["message_max_chars"]), boolean(row["welcome_enabled"]), boolean(row["block_media"]), boolean(row["block_forwards"]), map[string]string{"off": "关闭", "links": "拦截链接", "keywords": "拦截关键词", "strict": "链接及关键词"}[str(row["ad_mode"])], flood)
 	return a.securitySend(ctx, m, text)
 }
 func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {

@@ -14,6 +14,7 @@ import (
 
 const migrationLockName = "starindex_go_migration"
 const groupWelcomeMigration = "014_group_welcome"
+const groupSearchRightsMigration = "015_group_search_rights"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
@@ -23,7 +24,7 @@ var (
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -106,6 +107,9 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 			"welcome_enabled":      "TINYINT UNSIGNED NOT NULL DEFAULT 1",
 			"welcome_template":     "VARCHAR(2000) NOT NULL DEFAULT ''",
 			"can_restrict":         "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"search_ready":         "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"rights_checked_at":    "BIGINT UNSIGNED NOT NULL DEFAULT 0",
+			"missing_rights":       "VARCHAR(500) NOT NULL DEFAULT ''",
 		},
 	}
 	for table, defs := range columns {

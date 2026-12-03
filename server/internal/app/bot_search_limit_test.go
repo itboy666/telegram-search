@@ -203,15 +203,38 @@ func TestBotSearchLengthMySQLRejectsBeforeSearchAndCaptcha(t *testing.T) {
 				if err != nil || n != 0 {
 					t.Fatalf("rejected keyword reached catalog search: %d, %v", n, err)
 				}
-				expectedCalls := 1
 				if chatType == "supergroup" {
-					expectedCalls++
-				}
-				if len(f.calls) != expectedCalls || str(f.calls[len(f.calls)-1]["method"]) != "sendMessage" ||
-					str(object(f.calls[len(f.calls)-1]["params"])["text"]) != botSearchLengthWarning {
-					t.Fatalf("expected only permission lookup and length warning, got %v", f.calls)
+					if len(f.calls) != 2 || str(f.calls[0]["method"]) != "getChatMember" ||
+						str(f.calls[1]["method"]) != "deleteMessage" ||
+						integer(object(f.calls[1]["params"])["message_id"]) != integer(message["message_id"]) {
+						t.Fatalf("expected only bot permission lookup and original message deletion, got %v", f.calls)
+					}
+				} else if len(f.calls) != 1 || str(f.calls[0]["method"]) != "sendMessage" ||
+					str(object(f.calls[0]["params"])["text"]) != botSearchLengthWarning {
+					t.Fatalf("expected a private length warning, got %v", f.calls)
 				}
 			})
+		}
+	}
+}
+
+func TestBotSearchLengthMySQLWarnsInGroupWithNoAdminRights(t *testing.T) {
+	f := newBotGroupFixture(t, "supergroup", 7)
+	f.joinAs("member")
+	f.keyword = "超长搜索测试_" + randomHex(8)
+	for _, text := range []string{f.keyword, "/search " + f.keyword} {
+		f.calls = nil
+		f.update(Row{"message": catalogMerge(f.message(), Row{"text": text})})
+		if len(f.calls) != 2 || str(f.calls[0]["method"]) != "getChatMember" ||
+			str(f.calls[1]["method"]) != "sendMessage" ||
+			str(object(f.calls[1]["params"])["text"]) != botSearchLengthWarning {
+			t.Fatalf("group lacking administrator rights must still receive the length warning: %v", f.calls)
+		}
+	}
+	for _, table := range []string{"bot_sessions", "bot_verifications"} {
+		n, err := cCount(f.a.DB, "SELECT COUNT(*) FROM ts_"+table+" WHERE chat_id=?", f.chat["id"])
+		if err != nil || n != 0 {
+			t.Fatalf("rejected keyword created %s rows: %d, %v", table, n, err)
 		}
 	}
 }

@@ -121,7 +121,7 @@ func newGroupManagementFixture(t *testing.T) *groupManagementFixture {
 		switch method {
 		case "getChatMember":
 			if integer(p["user_id"]) == integer(base.bot["id"]) {
-				return Row{"status": "administrator", "can_delete_messages": true, "can_restrict_members": f.selfRestrict}, nil
+				return catalogMerge(fullGroupBotMember(base.bot, "administrator"), Row{"can_restrict_members": f.selfRestrict}), nil
 			}
 			return catalogMerge(f.member, Row{"user": base.from}), nil
 		case "getChat":
