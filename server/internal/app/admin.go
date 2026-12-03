@@ -207,6 +207,7 @@ func (a *App) registerAdminCatalog() {
 	a.catalogAdmin("POST /admin/api/submissions/{id}/review", "submissions", "review", "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 		return a.catalogReview(body, catalogID(r), id.ID)
 	})
+	a.Handle("POST /admin/api/submissions/batch", "admin", "", true, a.handleSubmissionBatch)
 	for _, endpoint := range []string{"status", "submission-policy"} {
 		a.catalogAdmin("POST /admin/api/users/{id}/"+endpoint, "users", "update", "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 			keys := "status"

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
+import type { TableInstance } from "element-plus";
 import {
   Plus,
   Refresh,
@@ -116,6 +117,134 @@ const settings = reactive<Record<string, string>>({
   reviewOpen = ref(false),
   reviewNote = ref(""),
   reviewError = ref("");
+
+type BatchAction = "approve" | "reject" | "delete";
+type SubmissionRow = { id: number; status?: string };
+const batchLabels: Record<BatchAction, string> = {
+  approve: "批量通过",
+  reject: "批量拒绝",
+  delete: "批量删除",
+};
+const rejectionReasons = [
+  "垃圾信息",
+  "垃圾广告",
+  "链接失效或无法访问",
+  "重复提交",
+  "标题或分类与内容不符",
+  "涉嫌诈骗或违规",
+];
+const submissionsTable = ref<TableInstance>();
+const selectedSubmissionIds = ref<number[]>([]);
+const batchDialog = ref<{ action: BatchAction; ids: number[] } | null>(null);
+const batchOpen = ref(false);
+const batchTitle = computed(() =>
+  batchDialog.value ? batchLabels[batchDialog.value.action] : "",
+);
+const batchReason = ref("");
+const batchCustomReason = ref("");
+const batchError = ref("");
+const batchSaving = ref(false);
+const canBatchReview = computed(() => can("review") && write("status"));
+const canBatchReject = computed(
+  () => canBatchReview.value && write("review_note"),
+);
+const canBatchDelete = computed(() => can("delete"));
+const showBatch = computed(
+  () =>
+    kind.value === "submissions" &&
+    read("status") &&
+    ["pending", ""].includes(filter.status) &&
+    (canBatchReview.value || canBatchDelete.value),
+);
+const batchDisabled = computed(
+  () =>
+    loading.value ||
+    !!error.value ||
+    busy.value ||
+    batchSaving.value ||
+    !selectedSubmissionIds.value.length,
+);
+const rejectionNote = computed(() =>
+  (batchReason.value === "custom"
+    ? batchCustomReason.value
+    : batchReason.value
+  ).trim(),
+);
+
+function clearSubmissionSelection() {
+  submissionsTable.value?.clearSelection();
+  selectedSubmissionIds.value = [];
+}
+function selectSubmissions(rows: SubmissionRow[]) {
+  selectedSubmissionIds.value = rows.map((row) => row.id);
+}
+function selectableSubmission(row: SubmissionRow) {
+  return row.status === "pending";
+}
+function openBatch(action: BatchAction) {
+  if (batchDisabled.value) return;
+  batchReason.value = "";
+  batchCustomReason.value = "";
+  batchError.value = "";
+  batchDialog.value = { action, ids: [...selectedSubmissionIds.value] };
+  batchOpen.value = true;
+}
+function closeBatch() {
+  if (!batchSaving.value) batchOpen.value = false;
+}
+async function submitBatch() {
+  const selection = batchDialog.value;
+  if (!selection || batchSaving.value) return;
+  const { action, ids } = selection;
+  const note = rejectionNote.value;
+  batchError.value = "";
+  if (action === "reject" && !note) {
+    batchError.value = "请选择拒绝原因，或填写自定义原因。";
+    return;
+  }
+  batchSaving.value = true;
+  try {
+    const { count } = await api<{ count: number }>(
+      "/admin/api/submissions/batch",
+      {
+        action,
+        ids,
+        ...(action === "reject" ? { note } : {}),
+      },
+    );
+    ElMessage.success(
+      action === "approve"
+        ? `已通过 ${count} 条申请，资源已发布`
+        : action === "reject"
+          ? `已拒绝 ${count} 条申请`
+          : `已永久删除 ${count} 条申请`,
+    );
+    if (batchDialog.value !== selection || kind.value !== "submissions") return;
+    batchOpen.value = false;
+    if (
+      filter.page > 1 &&
+      count === data.value?.items?.length &&
+      (action === "delete" || filter.status === "pending")
+    ) {
+      filter.page--;
+    }
+    await load();
+  } catch (e) {
+    if (batchDialog.value === selection)
+      batchError.value = (e as Error).message;
+  } finally {
+    batchSaving.value = false;
+  }
+}
+watch(loading, (active) => {
+  if (active && kind.value === "submissions") clearSubmissionSelection();
+});
+watch(showBatch, (visible) => {
+  if (!visible) clearSubmissionSelection();
+});
+watch([batchReason, batchCustomReason], () => {
+  batchError.value = "";
+});
 watch(
   kind,
   () => {
@@ -124,6 +253,8 @@ watch(
     data.value = null;
     dialog.value = false;
     reviewOpen.value = false;
+    batchOpen.value = false;
+    batchDialog.value = null;
     details.value = null;
     userEditor.value = false;
     submissionEditor.value = false;
@@ -386,11 +517,53 @@ function reset() {
               value="" /></el-radio-group
           ><span class="muted">共 {{ data.total }} 条申请</span>
         </div>
+        <div v-if="showBatch" class="submission-batch-bar">
+          <span role="status"
+            >已选择 {{ selectedSubmissionIds.length }} 条待审核申请</span
+          >
+          <div class="submission-batch-actions">
+            <el-button
+              v-if="canBatchReview"
+              type="primary"
+              plain
+              :disabled="batchDisabled"
+              @click="openBatch('approve')"
+              >批量通过</el-button
+            >
+            <el-button
+              v-if="canBatchReject"
+              :disabled="batchDisabled"
+              @click="openBatch('reject')"
+              >批量拒绝</el-button
+            >
+            <el-button
+              v-if="canBatchDelete"
+              type="danger"
+              plain
+              :disabled="batchDisabled"
+              @click="openBatch('delete')"
+              >批量删除</el-button
+            >
+          </div>
+        </div>
         <el-table
+          ref="submissionsTable"
           v-loading="loading"
           :data="data.items"
+          row-key="id"
           empty-text="当前没有收录申请"
-          ><AdminIdColumn /><el-table-column label="提交的资源" min-width="260"
+          @selection-change="selectSubmissions"
+          ><el-table-column
+            v-if="showBatch"
+            type="selection"
+            class-name="submission-selection"
+            label-class-name="submission-selection"
+            width="52"
+            :selectable="
+              selectableSubmission
+            " /><AdminIdColumn /><el-table-column
+            label="提交的资源"
+            min-width="260"
             ><template #default="{ row }"
               ><div class="table-text">
                 <strong>{{ row.title || `申请 #${row.id}` }}</strong><a
@@ -1026,6 +1199,76 @@ Authorization: Bearer YOUR_API_KEY</pre>
         ></template
       ></el-drawer
     >
+    <el-dialog
+      v-model="batchOpen"
+      :title="batchTitle"
+      width="min(440px, calc(100% - 32px))"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!batchSaving"
+      :show-close="!batchSaving"
+      @closed="batchDialog = null"
+    >
+      <template v-if="batchDialog">
+        <p class="submission-batch-summary">
+          <template v-if="batchDialog.action === 'approve'">
+            确认通过这 {{ batchDialog.ids.length }} 条申请并发布对应资源？
+          </template>
+          <template v-else-if="batchDialog.action === 'reject'">
+            将使用同一个原因拒绝这
+            {{ batchDialog.ids.length }} 条申请，原因会显示在提交记录中。
+          </template>
+          <template v-else>
+            确认永久删除这
+            {{ batchDialog.ids.length }} 条待审核申请？删除后无法恢复。
+          </template>
+        </p>
+        <el-form
+          v-if="batchDialog.action === 'reject'"
+          label-position="top"
+          :disabled="batchSaving"
+          @submit.prevent
+        >
+          <el-form-item label="拒绝原因" required>
+            <el-select v-model="batchReason" placeholder="请选择原因">
+              <el-option
+                v-for="reason in rejectionReasons"
+                :key="reason"
+                :label="reason"
+                :value="reason"
+              />
+              <el-option label="自定义原因" value="custom" />
+            </el-select>
+          </el-form-item>
+          <el-form-item
+            v-if="batchReason === 'custom'"
+            label="自定义原因"
+            required
+          >
+            <el-input
+              v-model="batchCustomReason"
+              type="textarea"
+              :rows="3"
+              maxlength="500"
+              show-word-limit
+              placeholder="请填写拒绝原因"
+            />
+          </el-form-item>
+        </el-form>
+        <div v-if="batchError" class="form-alert" role="alert">
+          {{ batchError }}
+        </div>
+      </template>
+      <template #footer>
+        <el-button :disabled="batchSaving" @click="closeBatch">取消</el-button>
+        <el-button
+          v-if="batchDialog"
+          :type="batchDialog.action === 'approve' ? 'primary' : 'danger'"
+          :loading="batchSaving"
+          @click="submitBatch"
+          >确认{{ batchTitle }}</el-button
+        >
+      </template>
+    </el-dialog>
     <AdminRecordDetails
       :record="details"
       :title="detailTitle"
@@ -1045,3 +1288,37 @@ Authorization: Bearer YOUR_API_KEY</pre>
     />
   </div>
 </template>
+<style scoped>
+.submission-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.submission-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.submission-batch-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.table-panel :deep(.submission-selection .cell) {
+  display: block;
+  width: 100%;
+  padding-inline: 4px;
+}
+.table-panel :deep(.submission-selection .el-checkbox) {
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+}
+.submission-batch-summary {
+  margin: 0 0 16px;
+  line-height: 1.6;
+}
+</style>

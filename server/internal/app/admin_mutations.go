@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const submissionReviewNoteLimit = 500
+
 func (a *App) catalogSaveResource(input Row, id, actor int64) (Row, error) {
 	return a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
 		id := id
@@ -200,50 +202,59 @@ func (a *App) catalogReview(body Row, id, actor int64) (Row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if str(row["status"]) != "pending" || row["url_hash"] != snapshot["url_hash"] {
+		if row["url_hash"] != snapshot["url_hash"] {
 			return nil, catalogErr(409, "这条申请已经处理或更新，请刷新列表。")
 		}
-		noteValue := body["review_note"]
-		if noteValue == nil {
-			noteValue = row["review_note"]
-		}
-		note, err := catalogText(noteValue, 500, false)
-		if err != nil {
-			return nil, err
-		}
-		data := Row{"status": status, "review_note": note, "reviewer_id": actor, "reviewed_at": now()}
-		if status == "approved" {
-			input := catalogMerge(row, Row{"status": "published"})
-			resource, err := catalogValidateResource(tx, input)
-			if err != nil {
-				return nil, err
-			}
-			if err = catalogAvailable(tx, str(resource["url_hash"]), 0, id); err != nil {
-				return nil, err
-			}
-			if cat := integer(resource["category_id"]); cat > 0 {
-				if _, err = catalogRecord(tx, "categories", cat, true); err != nil {
-					return nil, err
-				}
-			}
-			resource["source"] = "submission"
-			resource["owner_id"] = row["user_id"]
-			resource["created_at"] = now()
-			resourceID, err := catalogInsert(tx, "resources", resource)
-			if err != nil {
-				return nil, err
-			}
-			data["resource_id"] = resourceID
-		}
-		if err = catalogUpdate(tx, "submissions", id, data); err != nil {
-			return nil, err
-		}
-		if err = catalogAudit(tx, actor, "审核收录", fmt.Sprintf("申请 #%d · %s", id, status)); err != nil {
+		if err = catalogReviewSubmission(tx, row, status, body["review_note"], actor); err != nil {
 			return nil, err
 		}
 		return catalogRecord(tx, "submissions", id, false)
 	})
 }
+
+// The caller holds the submission row and its URL lock.
+func catalogReviewSubmission(tx *sql.Tx, row Row, status string, noteValue any, actor int64) error {
+	if str(row["status"]) != "pending" {
+		return catalogErr(409, "这条申请已经处理或更新，请刷新列表。")
+	}
+	if noteValue == nil {
+		noteValue = row["review_note"]
+	}
+	note, err := catalogText(noteValue, submissionReviewNoteLimit, false)
+	if err != nil {
+		return err
+	}
+	id := integer(row["id"])
+	data := Row{"status": status, "review_note": note, "reviewer_id": actor, "reviewed_at": now()}
+	if status == "approved" {
+		input := catalogMerge(row, Row{"status": "published"})
+		resource, err := catalogValidateResource(tx, input)
+		if err != nil {
+			return err
+		}
+		if err = catalogAvailable(tx, str(resource["url_hash"]), 0, id); err != nil {
+			return err
+		}
+		if cat := integer(resource["category_id"]); cat > 0 {
+			if _, err = catalogRecord(tx, "categories", cat, true); err != nil {
+				return err
+			}
+		}
+		resource["source"] = "submission"
+		resource["owner_id"] = row["user_id"]
+		resource["created_at"] = now()
+		resourceID, err := catalogInsert(tx, "resources", resource)
+		if err != nil {
+			return err
+		}
+		data["resource_id"] = resourceID
+	}
+	if err = catalogUpdate(tx, "submissions", id, data); err != nil {
+		return err
+	}
+	return catalogAudit(tx, actor, "审核收录", fmt.Sprintf("申请 #%d · %s", id, status))
+}
+
 func (a *App) catalogSaveUser(input Row, id, actor int64) (Row, error) {
 	if err := catalogOnly(input, "username display_name password status submission_allowed submission_note"); err != nil {
 		return nil, err
@@ -375,9 +386,7 @@ func (a *App) catalogDelete(module string, id, actor int64) (Row, error) {
 				return nil, err
 			}
 		case "submissions":
-			if str(row["status"]) != "pending" {
-				return nil, catalogErr(409, "仅待审核申请可删除；已审核记录需保留用于去重和追溯。")
-			}
+			return Row{"deleted": true, "id": id}, catalogDeleteSubmission(tx, row, actor)
 		case "categories":
 			for _, t := range []string{"resources", "submissions"} {
 				c, err := one(tx, "SELECT COUNT(*) AS total FROM ts_"+t+" WHERE category_id=?", id)
@@ -425,10 +434,21 @@ func (a *App) catalogDelete(module string, id, actor int64) (Row, error) {
 		default:
 			return nil, catalogErr(422, "不支持的删除类型。")
 		}
-		if _, err = tx.Exec("DELETE FROM ts_"+table+" WHERE id=?", id); err != nil {
-			return nil, err
-		}
-		err = catalogAudit(tx, actor, "删除记录", fmt.Sprintf("%s #%d", module, id))
-		return Row{"deleted": true, "id": id}, err
+		return Row{"deleted": true, "id": id}, catalogDeleteRecord(tx, table, module, id, actor)
 	})
+}
+
+// The caller holds the submission row and its URL lock.
+func catalogDeleteSubmission(tx *sql.Tx, row Row, actor int64) error {
+	if str(row["status"]) != "pending" {
+		return catalogErr(409, "仅待审核申请可删除；已审核记录需保留用于去重和追溯。")
+	}
+	return catalogDeleteRecord(tx, "submissions", "submissions", integer(row["id"]), actor)
+}
+
+func catalogDeleteRecord(tx *sql.Tx, table, module string, id, actor int64) error {
+	if _, err := tx.Exec("DELETE FROM ts_"+table+" WHERE id=?", id); err != nil {
+		return err
+	}
+	return catalogAudit(tx, actor, "删除记录", fmt.Sprintf("%s #%d", module, id))
 }
