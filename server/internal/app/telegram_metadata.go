@@ -5,11 +5,37 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/net/html"
 )
+
+var telegramPageCount = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?: [0-9]{3})+) (?:members?|subscribers?)(?:,|$)`)
+
+func telegramMetadataMembers(extra string) int64 {
+	match := telegramPageCount.FindStringSubmatch(extra)
+	if match == nil {
+		return 0
+	}
+	count, err := strconv.ParseInt(strings.NewReplacer(",", "", " ", "").Replace(match[1]), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return count
+}
+
+func telegramMetadataTitleFallback(title, path string) bool {
+	title = strings.ToLower(strings.TrimSpace(title))
+	switch title {
+	case "", "telegram", "telegram contact", "telegram: join group chat", "telegram: join channel",
+		strings.ToLower(path), "@" + strings.ToLower(path), "https://t.me/" + strings.ToLower(path), "t.me/" + strings.ToLower(path):
+		return true
+	}
+	return strings.HasPrefix(title, "telegram: contact @") || strings.HasPrefix(title, "telegram: view @")
+}
 
 func nodeAttr(n *html.Node, key string) string {
 	for _, a := range n.Attr {
@@ -72,6 +98,8 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 	u, _ := url.Parse(link)
 	path := strings.Trim(u.Path, "/")
 	title, desc, kind := "", "", "other"
+	titleFallback := false
+	var members int64
 	bad := func() (Row, error) {
 		return nil, &DomainError{Status: 422, Message: "无法获取该链接的公开标题，请确认链接有效且内容可公开访问。"}
 	}
@@ -100,6 +128,7 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 		}
 		for _, class := range []string{"tgme_widget_message_document_title", "tgme_widget_message_audio_title", "tgme_widget_message_text", "tgme_widget_message_owner_name"} {
 			if title = nodeText(classNode(n, class)); title != "" {
+				titleFallback = class == "tgme_widget_message_owner_name"
 				break
 			}
 		}
@@ -110,9 +139,13 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 		}
 		title = nodeText(n)
 		meta := findNode(doc, func(n *html.Node) bool { return n.Data == "meta" && nodeAttr(n, "property") == "og:title" })
-		if meta != nil && nodeAttr(meta, "content") != "" {
-			title = nodeAttr(meta, "content")
+		if meta != nil {
+			ogTitle := nodeAttr(meta, "content")
+			if ogTitle != "" && (telegramMetadataTitleFallback(title, path) || !telegramMetadataTitleFallback(ogTitle, path)) {
+				title = ogTitle
+			}
 		}
+		titleFallback = telegramMetadataTitleFallback(title, path)
 		desc = nodeText(classNode(doc, "tgme_page_description"))
 		extra := strings.ToLower(nodeText(classNode(doc, "tgme_page_extra")))
 		switch {
@@ -123,11 +156,21 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 		case strings.Contains(extra, "member"):
 			kind = "group"
 		}
+		if kind == "group" || kind == "channel" {
+			members = telegramMetadataMembers(extra)
+		}
 	}
 	if strings.TrimSpace(title) == "" {
 		return bad()
 	}
-	return Row{"title": clip(title, 180), "description": clip(desc, 5000), "type": kind, "url": link}, nil
+	data := Row{"title": clip(title, 180), "description": clip(desc, 5000), "type": kind, "url": link}
+	if titleFallback {
+		data["title_fallback"] = true
+	}
+	if members > 0 {
+		data["members"] = members
+	}
+	return data, nil
 }
 func (a *App) submitTelegram(ctx context.Context, userID int64, raw string) (Row, error) {
 	link, e := NormalizeResourceURL(raw, "other")

@@ -416,10 +416,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="search-order-note">
-          <span><IosIcon name="refresh" />结果随机展示，翻页时保持顺序。</span>
+          <span><IosIcon name="refresh" />按匹配度展示，同分结果随机排列。</span>
           <span v-if="pageTotal < Number(data.total)"
             >本次可浏览
-            {{ pageTotal.toLocaleString() }} 条，换一组发现更多</span
+            {{ pageTotal.toLocaleString() }} 条，可细化关键词</span
           >
         </div>
       </div>

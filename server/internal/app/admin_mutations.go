@@ -56,7 +56,8 @@ func (a *App) catalogSaveResource(input Row, id, actor int64) (Row, error) {
 		if err = catalogAvailable(tx, str(data["url_hash"]), id, 0); err != nil {
 			return nil, err
 		}
-		if id > 0 {
+		updating := id > 0
+		if updating {
 			err = catalogUpdate(tx, "resources", id, data)
 		} else {
 			data["source"] = "admin"
@@ -64,6 +65,9 @@ func (a *App) catalogSaveResource(input Row, id, actor int64) (Row, error) {
 			id, err = catalogInsert(tx, "resources", data)
 		}
 		if err != nil {
+			return nil, err
+		}
+		if err = updateResourceSearchTerms(tx, id, data, updating); err != nil {
 			return nil, err
 		}
 		if err = catalogAudit(tx, actor, "保存资源", fmt.Sprintf("资源 #%d · %s", id, str(data["title"]))); err != nil {
@@ -247,6 +251,9 @@ func catalogReviewSubmission(tx *sql.Tx, row Row, status string, noteValue any, 
 		if err != nil {
 			return err
 		}
+		if err = updateResourceSearchTerms(tx, resourceID, resource, false); err != nil {
+			return err
+		}
 		data["resource_id"] = resourceID
 	}
 	if err = catalogUpdate(tx, "submissions", id, data); err != nil {
@@ -369,22 +376,7 @@ func (a *App) catalogDelete(module string, id, actor int64) (Row, error) {
 		}
 		switch module {
 		case "resources":
-			if str(row["status"]) == "blocked" || str(row["status"]) == "invalid" {
-				return nil, catalogErr(409, "封禁或失效资源需保留记录用于拦截重复投稿，请核实后调整状态。")
-			}
-			c, err := one(tx, "SELECT COUNT(*) AS total FROM ts_submissions WHERE resource_id=? OR url_hash=?", id, row["url_hash"])
-			if err != nil {
-				return nil, err
-			}
-			if integer(c["total"]) > 0 {
-				return nil, catalogErr(409, "资源有关联收录记录，请使用归档以保留审核历史。")
-			}
-			if _, err = tx.Exec("DELETE FROM ts_favorites WHERE resource_id=?", id); err != nil {
-				return nil, err
-			}
-			if _, err = tx.Exec("DELETE FROM ts_resource_likes WHERE resource_id=?", id); err != nil {
-				return nil, err
-			}
+			return Row{"deleted": true, "id": id}, catalogDeleteResource(tx, row, actor)
 		case "submissions":
 			return Row{"deleted": true, "id": id}, catalogDeleteSubmission(tx, row, actor)
 		case "categories":
@@ -436,6 +428,36 @@ func (a *App) catalogDelete(module string, id, actor int64) (Row, error) {
 		}
 		return Row{"deleted": true, "id": id}, catalogDeleteRecord(tx, table, module, id, actor)
 	})
+}
+
+// The caller holds the resource row and its URL lock.
+func catalogDeleteResource(tx *sql.Tx, row Row, actor int64) error {
+	id := integer(row["id"])
+	if str(row["status"]) == "blocked" || str(row["status"]) == "invalid" {
+		return catalogErr(409, "封禁或失效资源需保留记录用于拦截重复投稿，请核实后调整状态。")
+	}
+	c, err := one(tx, "SELECT COUNT(*) AS total FROM ts_submissions WHERE resource_id=? OR url_hash=?", id, row["url_hash"])
+	if err != nil {
+		return err
+	}
+	if integer(c["total"]) > 0 {
+		return catalogErr(409, "资源有关联收录记录，请使用归档以保留审核历史。")
+	}
+	if _, err = tx.Exec("DELETE FROM ts_favorites WHERE resource_id=?", id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM ts_resource_likes WHERE resource_id=?", id); err != nil {
+		return err
+	}
+	return catalogDeleteRecord(tx, "resources", "resources", id, actor)
+}
+
+// The caller holds the resource row.
+func catalogArchiveResource(tx *sql.Tx, row Row, actor int64) error {
+	if err := catalogUpdate(tx, "resources", integer(row["id"]), Row{"status": "archived", "updated_at": now()}); err != nil {
+		return err
+	}
+	return catalogAudit(tx, actor, "归档资源", str(row["title"]))
 }
 
 // The caller holds the submission row and its URL lock.

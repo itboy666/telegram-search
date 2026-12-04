@@ -188,9 +188,9 @@ func (a *App) ImportResources(ctx context.Context, path, source string, apply bo
 		batch := prepared[offset:end]
 		var result Row
 		if apply {
-			result, err = a.catalogTransaction(func(tx *sql.Tx) (Row, error) { return importBatch(tx, tx, batch, source, true) })
+			result, err = a.catalogTransaction(func(tx *sql.Tx) (Row, error) { return importBatch(ctx, tx, tx, batch, source, true) })
 		} else {
-			result, err = importBatch(a.DB, nil, batch, source, false)
+			result, err = importBatch(ctx, a.DB, nil, batch, source, false)
 		}
 		if err != nil {
 			report["error"] = "批次失败，之前完成的批次已保留，可使用相同文件重新运行。"
@@ -233,7 +233,7 @@ func (a *App) ImportResources(ctx context.Context, path, source string, apply bo
 	return summary, err
 }
 
-func importBatch(db Queryer, writer catalogExecutor, batch []Row, source string, apply bool) (Row, error) {
+func importBatch(ctx context.Context, db Queryer, writer *sql.Tx, batch []Row, source string, apply bool) (Row, error) {
 	hashes := []string{}
 	args := []any{}
 	marks := []string{}
@@ -244,7 +244,7 @@ func importBatch(db Queryer, writer catalogExecutor, batch []Row, source string,
 		marks = append(marks, "?")
 	}
 	if apply {
-		if err := catalogLock(writer.(*sql.Tx), hashes...); err != nil {
+		if err := catalogLock(writer, hashes...); err != nil {
 			return nil, err
 		}
 	}
@@ -312,6 +312,17 @@ func importBatch(db Queryer, writer catalogExecutor, batch []Row, source string,
 		ids := map[string]any{}
 		for _, row := range saved {
 			ids[str(row["url_hash"])] = row["id"]
+		}
+		documents := make([]resourceSearchDocument, 0, len(inserts))
+		for _, row := range inserts {
+			id := integer(ids[str(row["url_hash"])])
+			if id < 1 {
+				return nil, errors.New("new resource missing from import transaction")
+			}
+			documents = append(documents, resourceSearchDocument{id, row})
+		}
+		if err = writeResourceSearchTerms(ctx, writer, documents); err != nil {
+			return nil, err
 		}
 		for i, entry := range statuses {
 			if entry["status"] == "inserted" {

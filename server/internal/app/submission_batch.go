@@ -2,12 +2,8 @@ package app
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
-	"slices"
 )
-
-const submissionBatchLimit = 50
 
 func (a *App) handleSubmissionBatch(w http.ResponseWriter, r *http.Request, admin *Identity) {
 	input, err := Body(r)
@@ -62,7 +58,7 @@ func (a *App) catalogSubmissionBatch(input Row, admin *Identity) (Row, error) {
 			note = text
 		}
 	}
-	ids, err := submissionBatchIDs(input["ids"])
+	ids, err := catalogBatchIDs(input["ids"], "收录申请", "申请")
 	if err != nil {
 		return nil, err
 	}
@@ -102,30 +98,4 @@ func (a *App) catalogSubmissionBatch(input Row, admin *Identity) (Row, error) {
 		}
 		return Row{"count": len(ids)}, nil
 	})
-}
-
-func submissionBatchIDs(value any) ([]int64, error) {
-	values, ok := value.([]any)
-	if !ok || len(values) == 0 || len(values) > submissionBatchLimit {
-		return nil, catalogErr(422, "每次请选择 1 至 50 条收录申请。")
-	}
-	ids := make([]int64, 0, len(values))
-	seen := make(map[int64]bool, len(values))
-	for _, value := range values {
-		number, ok := value.(json.Number)
-		if !ok {
-			return nil, catalogErr(422, "申请 ID 必须是正整数。")
-		}
-		id, err := number.Int64()
-		if err != nil || id < 1 {
-			return nil, catalogErr(422, "申请 ID 必须是正整数。")
-		}
-		if seen[id] {
-			return nil, catalogErr(422, "申请 ID 不可重复。")
-		}
-		seen[id] = true
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids, nil
 }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
+import type { TableInstance } from "element-plus";
 import { Plus, Search, Refresh } from "../lib/icons";
 import { api, query, types, statuses, dateTime, ApiError } from "../lib/api";
 import { useLoad } from "../lib/load";
@@ -34,6 +35,143 @@ const drawer = ref(false),
   form = reactive<Record<string, any>>({}),
   formError = ref(""),
   fields = ref<Record<string, string>>({});
+
+type ResourceRow = { id: number; url?: string; status?: string; type?: string };
+type BulkAction = "archive" | "delete";
+const table = ref<TableInstance>();
+const selected = ref<ResourceRow[]>([]);
+const refreshProgress = ref<{ completed: number; total: number }>();
+const refreshResult = ref<{
+  updated: number;
+  unchanged: number;
+  failures: { id: number; message: string }[];
+}>();
+const canRefresh = computed(
+  () =>
+    auth.can("resources.update") &&
+    auth.readField("resources", "url") &&
+    ["title", "description", "members"].some(
+      (field) =>
+        auth.readField("resources", field) &&
+        auth.writeField("resources", field),
+    ),
+);
+const canArchive = computed(
+  () => auth.can("resources.archive") && auth.writeField("resources", "status"),
+);
+const canDelete = computed(() => auth.can("resources.delete"));
+const showBulk = computed(
+  () => canRefresh.value || canArchive.value || canDelete.value,
+);
+const refreshable = computed(() => selected.value.filter(canRefreshRow));
+const bulkDisabled = computed(
+  () => busy.value || loading.value || !!error.value,
+);
+
+function canRefreshRow(row: ResourceRow) {
+  return (
+    canRefresh.value &&
+    row.type !== "website" &&
+    /^https:\/\/t\.me\/[A-Za-z0-9_]{4,32}(?:\/[1-9]\d*)?$/.test(
+      row.url || "",
+    )
+  );
+}
+
+watch(loading, (active) => {
+  if (!active) return;
+  table.value?.clearSelection();
+  selected.value = [];
+});
+
+async function reloadPage() {
+  await load();
+  if (error.value) return;
+  const lastPage = Math.max(
+    1,
+    Math.ceil(Number(data.value.total) / filters.page_size),
+  );
+  if (filters.page > lastPage) {
+    filters.page = lastPage;
+    await load();
+  }
+}
+
+async function bulkAction(action: BulkAction) {
+  if (bulkDisabled.value || selected.value.length === 0) return;
+  const ids = selected.value.map((row) => row.id);
+  const removing = action === "delete";
+  const label = removing ? "批量删除" : "批量归档";
+  const message = removing
+    ? `确认永久删除 ${ids.length} 条资源？相关收藏将同时清除。已封禁、已失效或有关联收录历史的资源会使整批取消。`
+    : `确认归档 ${ids.length} 条资源？归档后可以重新发布。若选中已封禁或已失效的资源，整批不会归档。`;
+  busy.value = true;
+  try {
+    await ElMessageBox.confirm(message, label, {
+      confirmButtonText: `确认${label}`,
+      confirmButtonType: removing ? "danger" : "primary",
+      cancelButtonText: "取消",
+      type: "warning",
+      closeOnClickModal: false,
+      autofocus: !removing,
+    });
+    const { count } = await api<{ count: number }>(
+      "/admin/api/resources/batch",
+      { action, ids },
+    );
+    refreshResult.value = undefined;
+    ElMessage.success(`${removing ? "已删除" : "已归档"} ${count} 条资源`);
+    await reloadPage();
+  } catch (e) {
+    if (e instanceof Error) ElMessage.error(e.message);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function refreshResources(rows: ResourceRow[]) {
+  if (bulkDisabled.value) return;
+  const targets = rows.filter(canRefreshRow);
+  if (!targets.length) return;
+  busy.value = true;
+  refreshResult.value = undefined;
+  refreshProgress.value = { completed: 0, total: targets.length };
+  const result = {
+    updated: 0,
+    unchanged: 0,
+    failures: [] as { id: number; message: string }[],
+  };
+  let next = 0;
+  async function refreshNext() {
+    while (next < targets.length) {
+      const { id } = targets[next++];
+      try {
+        const { updated } = await api<{ updated: boolean }>(
+          `/admin/api/resources/${id}/refresh`,
+          {},
+        );
+        if (updated) result.updated++;
+        else result.unchanged++;
+      } catch (e) {
+        result.failures.push({ id, message: (e as Error).message });
+      } finally {
+        if (refreshProgress.value) refreshProgress.value.completed++;
+      }
+    }
+  }
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(2, targets.length) }, refreshNext),
+    );
+    result.failures.sort((a, b) => a.id - b.id);
+    refreshResult.value = result;
+    if (result.updated) await reloadPage();
+  } finally {
+    refreshProgress.value = undefined;
+    busy.value = false;
+  }
+}
+
 async function edit(r?: any) {
   if (r) {
     busy.value = true;
@@ -131,15 +269,18 @@ async function view(row: any) {
 }
 function rowActions(row: any) {
   const actions = [];
-  if (
-    auth.can("resources.archive") &&
-    auth.writeField("resources", "status") &&
-    row.status !== "archived"
-  )
+  if (canRefreshRow(row))
+    actions.push({ command: "refresh", label: "一键更新" });
+  if (canArchive.value && row.status !== "archived")
     actions.push({ command: "archive", label: "归档资源" });
   if (auth.can("resources.delete"))
     actions.push({ command: "delete", label: "删除资源", danger: true });
   return actions;
+}
+function handleRowAction(command: string, row: ResourceRow) {
+  if (command === "refresh") return refreshResources([row]);
+  if (command === "archive") return archive(row);
+  if (command === "delete") return remove(row);
 }
 async function remove(row: any) {
   if (busy.value) return;
@@ -281,12 +422,71 @@ onMounted(async () => {
           >全部资源 <span>{{ data.total }}</span></strong
         ><span>管理已发布、下架与归档的内容</span>
       </div>
+      <div v-if="showBulk" class="resource-bulk">
+        <span role="status">
+          <template v-if="refreshProgress">
+            正在更新 {{ refreshProgress.completed }} /
+            {{ refreshProgress.total }} 条资源
+          </template>
+          <template v-else>已选择 {{ selected.length }} 条资源</template>
+        </span>
+        <div class="resource-bulk-actions">
+          <el-button
+            v-if="canRefresh"
+            :icon="Refresh"
+            type="primary"
+            plain
+            :loading="!!refreshProgress"
+            :disabled="bulkDisabled || !refreshable.length"
+            @click="refreshResources(selected)"
+            >一键更新<span v-if="refreshable.length"
+              >（{{ refreshable.length }}）</span
+            ></el-button
+          >
+          <el-button
+            v-if="canArchive"
+            :disabled="bulkDisabled || !selected.length"
+            @click="bulkAction('archive')"
+            >批量归档</el-button
+          >
+          <el-button
+            v-if="canDelete"
+            type="danger"
+            plain
+            :disabled="bulkDisabled || !selected.length"
+            @click="bulkAction('delete')"
+            >批量删除</el-button
+          >
+        </div>
+      </div>
+      <div v-if="refreshResult" class="resource-refresh-result" role="status">
+        <p>
+          更新 {{ refreshResult.updated }} 条，无变化
+          {{ refreshResult.unchanged }} 条， 失败
+          {{ refreshResult.failures.length }} 条。
+        </p>
+        <ul v-if="refreshResult.failures.length">
+          <li v-for="item in refreshResult.failures" :key="item.id">
+            #{{ item.id }} {{ item.message }}
+          </li>
+        </ul>
+      </div>
       <el-table
+        ref="table"
         v-loading="loading"
         :data="data.items"
+        row-key="id"
         empty-text="没有匹配的资源，试试调整筛选条件"
         class="resource-table"
-        ><AdminIdColumn /><el-table-column label="资源信息" min-width="260"
+        @selection-change="selected = $event"
+        ><el-table-column
+          v-if="showBulk"
+          type="selection"
+          width="52"
+          class-name="resource-selection"
+          :selectable="() => !bulkDisabled" /><AdminIdColumn /><el-table-column
+          label="资源信息"
+          min-width="260"
           ><template #default="{ row }"
             ><div class="resource-cell">
               <span class="resource-avatar">{{
@@ -345,7 +545,7 @@ onMounted(async () => {
               @view="view(row)"
               @edit="edit(row)"
               @action="
-                $event === 'archive' ? archive(row) : remove(row)
+                handleRowAction($event, row)
               " /></template></el-table-column
       ></el-table>
       <div class="pagination">
@@ -389,3 +589,47 @@ onMounted(async () => {
     />
   </div>
 </template>
+<style scoped>
+.resource-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.resource-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.resource-bulk-actions :deep(.el-button) {
+  min-height: 44px;
+  margin-left: 0;
+}
+.resource-table :deep(.resource-selection .cell) {
+  display: block;
+  width: 100%;
+  padding-inline: 4px;
+}
+.resource-table :deep(.resource-selection .el-checkbox) {
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+}
+.resource-refresh-result {
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.resource-refresh-result p {
+  margin: 0;
+}
+.resource-refresh-result ul {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+</style>

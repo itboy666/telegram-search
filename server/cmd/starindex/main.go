@@ -92,6 +92,13 @@ func runWeb(ctx context.Context, cancel context.CancelFunc, root, address, comma
 	}
 	srv := &http.Server{Addr: address, Handler: b, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
 	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if a := b.WaitReady(ctx); a != nil {
+			a.RunResourceSearchIndex(ctx)
+		}
+	}()
 	if command == "all" {
 		wg.Add(2)
 		go func() {

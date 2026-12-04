@@ -88,14 +88,11 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		where = append(where, "r.created_at>=?")
 		args = append(args, time.Now().In(location).AddDate(0, 0, -int(days)).Format("2006-01-02 15:04:05"))
 	}
-	if keyword != "" {
-		fields := []string{"title", "description", "tags"}
-		if admin {
-			fields = append(fields, "url")
-		}
+	if keyword != "" && admin {
+		fields := []string{"title", "description", "tags", "url"}
 		clauses := []string{}
 		for _, f := range fields {
-			if admin && !catalogReadable(access, "resources", f) {
+			if !catalogReadable(access, "resources", f) {
 				continue
 			}
 			clauses = append(clauses, "r."+f+" LIKE ? ESCAPE '!'")

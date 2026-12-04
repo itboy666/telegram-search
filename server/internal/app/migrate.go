@@ -15,16 +15,17 @@ import (
 const migrationLockName = "starindex_go_migration"
 const groupWelcomeMigration = "014_group_welcome"
 const groupSearchRightsMigration = "015_group_search_rights"
+const resourceSearchMigration = "016_resource_search_terms"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
-	migrationFiles          = append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...)
+	migrationFiles          = append(append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...), resourceSearchMigration+".sql")
 	migrationVersions       = func() []string {
 		versions := []string{"003_bot_search", "004_catalog_identity"}
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")

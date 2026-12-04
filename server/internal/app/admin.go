@@ -104,6 +104,7 @@ func catalogFilter(input Row, access *Access, module, alias string) (string, []a
 	return strings.Join(where, " AND "), args, nil
 }
 func (a *App) registerAdminCatalog() {
+	a.registerAdminResourceMetadataRefresh()
 	a.catalogAdmin("GET /admin/api/dashboard", "dashboard", "read", "record", false, func(r *http.Request, id *Identity, _ Row) (any, error) { return a.catalogDashboard(id.Access) })
 	a.catalogAdmin("GET /admin/api/resources", "resources", "read", "page", false, func(r *http.Request, id *Identity, _ Row) (any, error) {
 		return a.catalogSearch(catalogParams(r), "admin", id.Access)
@@ -144,13 +145,10 @@ func (a *App) registerAdminCatalog() {
 			if err != nil {
 				return nil, err
 			}
-			if err = catalogUpdate(tx, "resources", catalogID(r), Row{"status": "archived", "updated_at": now()}); err != nil {
-				return nil, err
-			}
-			err = catalogAudit(tx, id.ID, "归档资源", str(row["title"]))
-			return Row{"archived": true}, err
+			return Row{"archived": true}, catalogArchiveResource(tx, row, id.ID)
 		})
 	})
+	a.Handle("POST /admin/api/resources/batch", "admin", "", true, a.handleResourceBatch)
 	for _, module := range []string{"resources", "categories", "submissions", "users", "keys"} {
 		a.catalogAdmin("DELETE /admin/api/"+module+"/{id}", module, "delete", "result", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 			if len(body) > 0 {

@@ -39,10 +39,15 @@ func TestDatabaseUpgrade(t *testing.T) {
 	welcomeIndex := slices.Index(migrationVersions, groupWelcomeMigration)
 	previous := migrationVersions[welcomeIndex-1]
 	pending := migrationVersions[welcomeIndex:]
-	if _, err = db.Exec("DELETE FROM ts_schema_migrations WHERE version IN (?,?)", groupWelcomeMigration, target); err != nil {
-		t.Fatal(err)
+	for _, version := range pending {
+		if _, err = db.Exec("DELETE FROM ts_schema_migrations WHERE version=?", version); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = db.Exec("DROP TABLE ts_installation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("DROP TABLE ts_resource_search_terms,ts_resource_search_state"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("INSERT INTO ts_settings(name,value) VALUES('site_name','Upgrade fixture')"); err != nil {
@@ -123,6 +128,13 @@ func TestDatabaseUpgrade(t *testing.T) {
 			t.Fatalf("unexpected completed migration status: %+v", status)
 		}
 	}
+	var searchCursor int64
+	if err := db.QueryRow("SELECT last_resource_id FROM ts_resource_search_state WHERE id=1").Scan(&searchCursor); err != nil || searchCursor != 0 {
+		t.Fatalf("upgrade must seed the search checkpoint: %d, %v", searchCursor, err)
+	}
+	if _, err := db.Exec("UPDATE ts_resource_search_state SET last_resource_id=17 WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
 	var welcomeEnabled, searchReady bool
 	var welcomeTemplate string
 	if err := db.QueryRow("SELECT welcome_enabled,welcome_template,search_ready FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate, &searchReady); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" || searchReady {
@@ -133,6 +145,9 @@ func TestDatabaseUpgrade(t *testing.T) {
 	}
 	if err := a.migrate(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT last_resource_id FROM ts_resource_search_state WHERE id=1").Scan(&searchCursor); err != nil || searchCursor != 17 {
+		t.Fatalf("subsequent migration must retain search progress: %d, %v", searchCursor, err)
 	}
 	if err := db.QueryRow("SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled); err != nil || welcomeEnabled {
 		t.Fatalf("subsequent migration must retain explicit welcome settings: %t, %v", welcomeEnabled, err)

@@ -367,7 +367,7 @@ func (a *App) renderSearch(s, result Row) Row {
 	}
 	text += "\n共 " + str(result["total"]) + " 条结果，当前第 " + str(s["page"]) + " 页，共 " + str(pages) + " 页"
 	if result["window_total"] != nil && integer(result["window_total"]) < integer(result["total"]) {
-		text += "\n本次随机展示 " + str(result["window_total"]) + " 条，可重新搜索换一组。"
+		text += "\n本次可浏览 " + str(result["window_total"]) + " 条，更多结果可细化关键词。"
 	}
 	if pages > 100 {
 		text += "\n可浏览前 100 页，更多结果请细化关键词。"
