@@ -101,12 +101,24 @@ func TestBotMySQLSearchOwnershipAndRevision(t *testing.T) {
 	if len(calls) != n+1 || !strings.Contains(str(object(calls[len(calls)-1]["params"])["text"]), "已经更新") {
 		t.Fatal("stale callback accepted")
 	}
+	// A valid legacy filter toggle refreshes an old message without changing its
+	// current results or persisting any new folding state.
+	token := str(s["search_token"])
 	cb["data"] = "s:" + session + ":2:f1"
+	n = len(calls)
 	if e = a.botCallback(ctx, cb, botID); e != nil {
 		t.Fatal(e)
 	}
 	s, _ = one(a.DB, "SELECT * FROM ts_bot_sessions WHERE id=?", session)
-	if integer(s["page"]) != 2 || integer(s["filters_expanded"]) != 1 {
-		t.Fatal("filter expansion lost page")
+	if integer(s["page"]) != 2 || integer(s["revision"]) != 3 || str(s["search_token"]) != token || integer(s["filters_expanded"]) != 0 {
+		t.Fatal("legacy filter toggle changed the page, snapshot, or folding state instead of only advancing the revision")
+	}
+	if len(calls) != n+2 || str(calls[n+1]["method"]) != "editMessageText" {
+		t.Fatal("legacy filter toggle did not refresh the message")
+	}
+	payload := object(calls[n+1]["params"])
+	keyboard, ok := object(payload["reply_markup"])["inline_keyboard"].([][]Row)
+	if !ok || len(keyboard) < 3 || len(keyboard[0]) != 4 || len(keyboard[1]) != 4 || len(keyboard[2]) != 2 {
+		t.Fatal("legacy filter toggle did not render all three filter rows")
 	}
 }

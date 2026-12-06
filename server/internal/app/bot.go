@@ -213,19 +213,6 @@ const (
 	botSearchPosts       = "post"
 )
 
-func botSearchTypeLabel(typ string) string {
-	switch typ {
-	case botSearchCommunities:
-		return "群组与频道"
-	case botSearchPosts:
-		return "帖子"
-	case "":
-		return "全部"
-	default:
-		return str(ResourceTypes[typ])
-	}
-}
-
 func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error {
 	keyword = strings.TrimSpace(keyword)
 	// An empty type searches all resource types, including Telegram posts.
@@ -257,13 +244,13 @@ func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error
 		return e
 	}
 	size := a.botPageSize()
-	s := Row{"id": randomHex(12), "telegram_user_id": from["id"], "chat_id": chat, "query": keyword, "type": typ, "page": int64(1), "revision": int64(1), "page_size": size, "filters_expanded": 0, "expires_at": future(2 * time.Hour)}
+	s := Row{"id": randomHex(12), "telegram_user_id": from["id"], "chat_id": chat, "query": keyword, "type": typ, "page": int64(1), "revision": int64(1), "page_size": size, "expires_at": future(2 * time.Hour)}
 	res, e := a.Search(Row{"q": keyword, "type": typ, "page": 1, "page_size": size}, "bot")
 	if e != nil {
 		return e
 	}
 	s["search_token"] = res["search_token"]
-	_, e = a.DB.Exec("INSERT INTO ts_bot_sessions(id,telegram_user_id,chat_id,query,type,page,revision,page_size,filters_expanded,search_token,expires_at) VALUES(?,?,?,?,?,1,1,?,0,?,?)", s["id"], from["id"], chat, keyword, typ, size, s["search_token"], s["expires_at"])
+	_, e = a.DB.Exec("INSERT INTO ts_bot_sessions(id,telegram_user_id,chat_id,query,type,page,revision,page_size,search_token,expires_at) VALUES(?,?,?,?,?,1,1,?,?,?)", s["id"], from["id"], chat, keyword, typ, size, s["search_token"], s["expires_at"])
 	if e != nil {
 		return e
 	}
@@ -374,14 +361,12 @@ func (a *App) renderSearch(s, result Row) Row {
 	}
 	data := func(action string) string { return "s:" + str(s["id"]) + ":" + str(s["revision"]) + ":" + action }
 	typeButton := func(t string) Row {
-		label, icon := botSearchTypeLabel(t), t
+		label, icon := str(ResourceTypes[t]), t
 		switch t {
-		case botSearchCommunities:
-			label, icon = "群频道", "group"
 		case botSearchPosts:
-			icon = "article"
+			label, icon = "帖子", "article"
 		case "":
-			icon = "search"
+			label, icon = "全部", "search"
 		}
 		b := Row{"text": label, "callback_data": data("t" + t)}
 		if typ == t {
@@ -389,14 +374,10 @@ func (a *App) renderSearch(s, result Row) Row {
 		}
 		return a.iconButton(icon, b)
 	}
-	expanded := boolean(s["filters_expanded"])
-	expandText, action := "更多筛选", "f1"
-	if expanded {
-		expandText, action = "收起筛选", "f0"
-	}
-	buttons := [][]Row{{typeButton(""), typeButton("group"), typeButton("channel"), typeButton(botSearchPosts), a.iconButton("plus", Row{"text": expandText, "callback_data": data(action)})}}
-	if expanded {
-		buttons = append(buttons, []Row{typeButton("video"), typeButton("article"), typeButton("audio"), typeButton("file")}, []Row{typeButton("bot"), typeButton("shop"), typeButton("other"), typeButton("website")})
+	buttons := [][]Row{
+		{typeButton(""), typeButton("group"), typeButton("channel"), typeButton(botSearchPosts)},
+		{typeButton("video"), typeButton("article"), typeButton("audio"), typeButton("file")},
+		{typeButton("bot"), typeButton("website")},
 	}
 	nav := []Row{}
 	page := integer(s["page"])
@@ -522,9 +503,12 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 	case 'p':
 		next["page"] = catalogLimit(action[1:], 1, 1, 100)
 	case 'f':
-		next["filters_expanded"] = integer(action[1:])
+		// Refresh old keyboards without changing the current results.
 	case 't':
 		t := action[1:]
+		if t == "shop" || t == "other" {
+			t = "" // An old button for a removed filter now opens All.
+		}
 		if t != "" && t != botSearchCommunities && t != botSearchPosts && ResourceTypes[t] == nil {
 			return a.answerCallback(ctx, cb, "分类无效。", true)
 		}
@@ -560,7 +544,7 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 	if e != nil && !(errors.As(e, &te) && strings.Contains(te.Description, "message is not modified")) {
 		return e
 	}
-	_, e = tx.Exec("UPDATE ts_bot_sessions SET type=?,page=?,filters_expanded=?,revision=?,search_token=? WHERE id=? AND revision=?", next["type"], next["page"], next["filters_expanded"], next["revision"], next["search_token"], s["id"], s["revision"])
+	_, e = tx.Exec("UPDATE ts_bot_sessions SET type=?,page=?,revision=?,search_token=? WHERE id=? AND revision=?", next["type"], next["page"], next["revision"], next["search_token"], s["id"], s["revision"])
 	if e != nil {
 		return e
 	}

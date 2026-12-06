@@ -156,6 +156,47 @@ func assertBotSearchFilterSnapshot(t *testing.T, f *botGroupFixture, session Row
 	return items
 }
 
+func assertBotSearchFilterKeyboard(t *testing.T, payload Row, selected, chatType string) []any {
+	t.Helper()
+	keyboard := array(object(payload["reply_markup"])["inline_keyboard"])
+	want := [][]struct{ kind, label string }{
+		{{"", "全部"}, {"group", "群组"}, {"channel", "频道"}, {botSearchPosts, "帖子"}},
+		{{"video", "视频"}, {"article", "图文"}, {"audio", "音乐"}, {"file", "文件"}},
+		{{"bot", "机器人"}, {"website", "网站"}},
+	}
+	if len(keyboard) < len(want) {
+		t.Fatalf("expected all %d filter rows without expanding, got %d rows", len(want), len(keyboard))
+	}
+	for i, expected := range want {
+		row := array(keyboard[i])
+		if len(row) != len(expected) {
+			t.Fatalf("filter row %d has %d buttons, want %d", i+1, len(row), len(expected))
+		}
+		for j, filter := range expected {
+			button := object(row[j])
+			if str(button["text"]) != filter.label ||
+				!strings.HasSuffix(str(button["callback_data"]), ":t"+filter.kind) ||
+				(str(button["style"]) == "primary") != (selected == filter.kind) ||
+				(filter.kind != "website" && str(button["icon_custom_emoji_id"]) == "") {
+				t.Fatalf("filter %q button label, action, selected state or icon is incorrect: %v", filter.kind, button)
+			}
+		}
+	}
+	for _, row := range keyboard[len(want):] {
+		for _, entry := range array(row) {
+			button := object(entry)
+			switch action := str(button["callback_data"]); {
+			case action == "" && str(button["url"]) != "":
+			case strings.HasSuffix(action, ":h") && chatType == "private":
+			case strings.Contains(action, ":p"):
+			default:
+				t.Fatalf("unexpected button below the fixed filter rows: %v", button)
+			}
+		}
+	}
+	return keyboard
+}
+
 func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 	for _, chatType := range []string{"private", "supergroup"} {
 		t.Run(chatType, func(t *testing.T) {
@@ -182,29 +223,9 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			tokens[str(session["search_token"])] = true
 			assertBotSearchFilterSnapshot(t, f, session, "", all)
 			payload := object(f.calls[len(f.calls)-1]["params"])
-			keyboard := array(object(payload["reply_markup"])["inline_keyboard"])
-			if len(keyboard) == 0 {
-				t.Fatal("search reply has no filter buttons")
-			}
-			firstRow := array(keyboard[0])
-			if len(firstRow) != 5 {
-				t.Fatal("default search must show five first-row filter buttons")
-			}
+			keyboard := assertBotSearchFilterKeyboard(t, payload, "", chatType)
 			if !strings.Contains(str(payload["text"]), "</b>\n\n") || strings.Contains(str(payload["text"]), "仅搜索者本人可操作下方按钮") {
 				t.Fatal("search results must omit the standalone category label and ownership hint")
-			}
-			foundPost, foundAll := false, false
-			labels := []string{"全部", "群组", "频道", "帖子", "更多筛选"}
-			for i, button := range firstRow {
-				b := object(button)
-				foundPost = foundPost || strings.HasSuffix(str(b["callback_data"]), ":t"+botSearchPosts)
-				foundAll = foundAll || strings.HasSuffix(str(b["callback_data"]), ":t")
-				if str(b["text"]) != labels[i] || str(b["icon_custom_emoji_id"]) == "" || (str(b["style"]) == "primary") != (i == 0) {
-					t.Fatal("first-row label, selected state or Telegram icon is missing")
-				}
-			}
-			if !foundPost || !foundAll {
-				t.Fatal("posts and all types must be available in the first filter row")
 			}
 			callback := func(action string) Row {
 				t.Helper()
@@ -217,8 +238,8 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				tokens[str(next["search_token"])] = true
 				return next
 			}
-			if strings.Contains(str(payload["text"]), "推荐") || len(keyboard) != 2 {
-				t.Fatal("search results still display recommendation counts or buttons")
+			if strings.Contains(str(payload["text"]), "推荐") || len(keyboard) != 4 {
+				t.Fatal("expected three filter rows and one navigation row, without recommendations")
 			}
 			next := callback("p2")
 			assertBotSearchFilterSnapshot(t, f, next, "", all)
@@ -236,30 +257,22 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			if integer(next["page"]) != 2 || str(next["search_token"]) != postToken {
 				t.Fatal("post pagination changed the filter or snapshot")
 			}
-			next = callback("f1")
-			if integer(next["page"]) != 2 || str(next["search_token"]) != postToken || str(next["type"]) != botSearchPosts {
-				t.Fatal("expanding filters discarded the selected scope or page")
-			}
-			expanded := object(f.calls[len(f.calls)-1]["params"])
-			filters := map[string]int{}
-			for _, row := range array(object(expanded["reply_markup"])["inline_keyboard"]) {
-				for _, button := range array(row) {
-					parts := strings.Split(str(object(button)["callback_data"]), ":")
-					if len(parts) == 4 && strings.HasPrefix(parts[3], "t") {
-						filters[strings.TrimPrefix(parts[3], "t")]++
-					}
-					if chatType == "supergroup" && (str(object(button)["text"]) == "搜索帮助" || strings.HasSuffix(str(object(button)["callback_data"]), ":h")) {
-						t.Fatal("group search still displays a search-help button")
-					}
+			for _, action := range []string{"f0", "f1"} {
+				next = callback(action)
+				if integer(next["page"]) != 2 || str(next["search_token"]) != postToken || str(next["type"]) != botSearchPosts {
+					t.Fatal("refreshing an old keyboard discarded the selected scope or page")
 				}
+				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), botSearchPosts, chatType)
 			}
-			for kind := range ResourceTypes {
-				if filters[kind] != 1 {
-					t.Fatalf("expanded filters must show resource type %q exactly once", kind)
+			for _, action := range []string{"tshop", "tother"} {
+				next = callback("twebsite")
+				if str(next["type"]) != "website" || integer(next["page"]) != 1 {
+					t.Fatal("directly visible website filter did not open its first page")
 				}
-			}
-			if filters[""] != 1 || filters[botSearchCommunities] != 0 || filters[botSearchPosts] != 1 {
-				t.Fatal("expanded filters must show all types and posts once, without the replaced communities button")
+				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), "website", chatType)
+				next = callback(action)
+				assertBotSearchFilterSnapshot(t, f, next, "", all)
+				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), "", chatType)
 			}
 			// Old community callbacks keep their original scope until a user
 			// explicitly selects the new all-types button.
@@ -282,10 +295,10 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			// An empty result has no pagination row in a group. Private chats
 			// keep their return-to-menu navigation.
 			empty := decode(encode(f.a.renderSearch(Row{"id": session["id"], "query": f.keyword, "type": "", "chat_id": f.chat["id"], "page": 1, "revision": 1}, Row{"items": []Row{}, "total": 0, "total_pages": 1})))
-			emptyKeyboard := array(object(empty["reply_markup"])["inline_keyboard"])
-			wantRows := 1
+			emptyKeyboard := assertBotSearchFilterKeyboard(t, empty, "", chatType)
+			wantRows := 3
 			if chatType == "private" {
-				wantRows = 2
+				wantRows++
 				lastRow := array(emptyKeyboard[len(emptyKeyboard)-1])
 				if len(lastRow) != 1 || str(object(lastRow[0])["text"]) != "返回主菜单" {
 					t.Fatal("private search lost its return-to-menu button")

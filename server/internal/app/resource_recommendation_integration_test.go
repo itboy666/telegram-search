@@ -300,6 +300,7 @@ func TestRetiredRecommendationMySQLBotButtons(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = f.a.DB.Exec("DELETE FROM ts_bot_verifications WHERE bot_id=? AND chat_id=? AND user_id=?", botID, -tg, tg)
+		_, _ = f.a.DB.Exec("DELETE FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, -tg)
 		_, _ = f.a.DB.Exec("DELETE FROM ts_rate_limits WHERE bucket=?", "bot-callback:"+str(tg))
 	})
 	_, err = f.a.DB.Exec("INSERT INTO ts_bot_sessions(id,telegram_user_id,chat_id,message_id,query,type,page,revision,page_size,filters_expanded,search_token,expires_at) VALUES(?,?,?,?,?,'',1,1,3,0,?,?)", session, tg, -tg, message, f.tag, result["search_token"], future(time.Hour))
@@ -309,6 +310,9 @@ func TestRetiredRecommendationMySQLBotButtons(t *testing.T) {
 	calls := []Row{}
 	f.a.TelegramCall = func(_ context.Context, method string, params Row) (Row, error) {
 		calls = append(calls, Row{"method": method, "params": params})
+		if method == "getChatMember" {
+			return fullGroupBotMember(object(credentials["bot"]), "administrator"), nil
+		}
 		return Row{"message_id": message}, nil
 	}
 	cb := Row{"id": "recommendation-fixture", "data": "s:" + session + ":1:l" + str(ids[0]), "from": Row{"id": tg + 1}, "message": Row{"chat": Row{"id": -tg, "type": "supergroup"}, "message_id": message}}
