@@ -23,13 +23,13 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 		return nil, catalogErr(403, "刷新资料需要资源查看、编辑和链接查看权限。")
 	}
 	var allowed []string
-	for _, field := range []string{"title", "description", "members"} {
+	for _, field := range []string{"title", "description", "members", "type"} {
 		if catalogReadable(access, "resources", field) && catalogWritable(access, "resources", field) {
 			allowed = append(allowed, field)
 		}
 	}
 	if len(allowed) == 0 {
-		return nil, catalogErr(403, "需要至少一项标题、简介或成员数的编辑权限。")
+		return nil, catalogErr(403, "需要至少一项标题、简介、成员数或资源类型的编辑权限。")
 	}
 	snapshot, err := catalogRecord(a.DB, "resources", id, false)
 	if err != nil {
@@ -40,6 +40,9 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 	_, invite := telegramInviteURL(link)
 	if err != nil || invite || str(snapshot["type"]) == "website" || link != savedURL {
 		return nil, catalogErr(422, "仅支持刷新已保存的 Telegram 公开链接。")
+	}
+	if len(allowed) == 1 && allowed[0] == "type" && str(snapshot["type"]) != "other" {
+		return Row{"updated": false}, nil
 	}
 	preview, err := a.fetchTelegramMetadata(ctx, link)
 	if err != nil {
@@ -70,6 +73,13 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 			case "members":
 				if n := integer(preview[field]); n > 0 && n != integer(current[field]) {
 					changes[field] = n
+				}
+			case "type":
+				// Only fill the unknown type; don't replace a concrete
+				// type already assigned by an editor or an importer.
+				kind := str(preview["type"])
+				if str(current["type"]) == "other" && telegramDetectedType(kind) {
+					changes[field] = kind
 				}
 			}
 		}

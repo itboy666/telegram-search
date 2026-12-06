@@ -46,7 +46,7 @@ const refreshResult = ref<{
   unchanged: number;
   failures: { id: number; message: string }[];
 }>();
-const canRefresh = computed(
+const canRefreshMetadata = computed(
   () =>
     auth.can("resources.update") &&
     auth.readField("resources", "url") &&
@@ -55,6 +55,16 @@ const canRefresh = computed(
         auth.readField("resources", field) &&
         auth.writeField("resources", field),
     ),
+);
+const canRefreshType = computed(
+  () =>
+    auth.can("resources.update") &&
+    auth.readField("resources", "url") &&
+    auth.readField("resources", "type") &&
+    auth.writeField("resources", "type"),
+);
+const canRefresh = computed(
+  () => canRefreshMetadata.value || canRefreshType.value,
 );
 const canArchive = computed(
   () => auth.can("resources.archive") && auth.writeField("resources", "status"),
@@ -70,11 +80,10 @@ const bulkDisabled = computed(
 
 function canRefreshRow(row: ResourceRow) {
   return (
-    canRefresh.value &&
+    (canRefreshMetadata.value ||
+      (canRefreshType.value && row.type === "other")) &&
     row.type !== "website" &&
-    /^https:\/\/t\.me\/[A-Za-z0-9_]{4,32}(?:\/[1-9]\d*)?$/.test(
-      row.url || "",
-    )
+    /^https:\/\/t\.me\/[A-Za-z0-9_]{4,32}(?:\/[1-9]\d*)?$/.test(row.url || "")
   );
 }
 

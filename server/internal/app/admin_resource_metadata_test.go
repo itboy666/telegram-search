@@ -89,6 +89,7 @@ func TestAdminResourceMetadataRefreshMySQL(t *testing.T) {
 	}
 	super := newSession("refresh_super", nil, true)
 	titleOnly := newSession("refresh_title", Row{"url": "read", "title": "write", "description": "read"}, false)
+	typeOnly := newSession("refresh_type", Row{"url": "read", "type": "write"}, false)
 	noURL := newSession("refresh_without_url", Row{"title": "write"}, false)
 	noFields := newSession("refresh_without_fields", Row{"url": "read", "title": "read"}, false)
 	call := func(id int64, s session, body string, status int) Row {
@@ -134,7 +135,7 @@ func TestAdminResourceMetadataRefreshMySQL(t *testing.T) {
 		t.Fatal("permitted title refresh failed")
 	}
 	row := read(id)
-	if str(row["title"]) != "香港服务器" || str(row["description"]) != "已有介绍" || integer(row["members"]) != 37 {
+	if str(row["title"]) != "香港服务器" || str(row["description"]) != "已有介绍" || integer(row["members"]) != 37 || str(row["type"]) != "other" {
 		t.Fatalf("restricted fields were not enforced: %v", row)
 	}
 	assertCatalogKeywordResultIDs(t, searchCatalogKeywords(t, a, Row{"q": "香港 server"}), id)
@@ -142,7 +143,7 @@ func TestAdminResourceMetadataRefreshMySQL(t *testing.T) {
 		t.Fatal("permitted description and member refresh failed")
 	}
 	row = read(id)
-	if str(row["description"]) != "合适的新描述" || integer(row["members"]) != 1234 || str(row["tags"]) != "编辑标签" || str(row["type"]) != "other" {
+	if str(row["description"]) != "合适的新描述" || integer(row["members"]) != 1234 || str(row["tags"]) != "编辑标签" || str(row["type"]) != "channel" {
 		t.Fatalf("refresh saved unexpected data: %v", row)
 	}
 	if boolean(call(id, super, `{}`, 200)["updated"]) {
@@ -154,6 +155,18 @@ func TestAdminResourceMetadataRefreshMySQL(t *testing.T) {
 	}, true)
 	if boolean(call(postID, super, `{}`, 200)["updated"]) || str(read(postID)["title"]) != "人工标注的帖子标题" {
 		t.Fatal("title fallback should preserve author-provided metadata")
+	}
+	if boolean(call(postID, typeOnly, `{}`, 200)["updated"]) || str(read(postID)["type"]) != "channel" {
+		t.Fatal("refresh should preserve a concrete type")
+	}
+	if err := catalogUpdate(a.DB, "resources", postID, Row{"type": "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if !boolean(call(postID, typeOnly, `{}`, 200)["updated"]) {
+		t.Fatal("a type-only editor should be able to classify an unknown resource")
+	}
+	if row := read(postID); str(row["type"]) != "article" || str(row["title"]) != "人工标注的帖子标题" {
+		t.Fatalf("type-only refresh should update only the type, not metadata: %v", row)
 	}
 	beforePreview = func() {
 		if _, err := a.DB.Exec("UPDATE ts_resources SET description='同时修改的内容' WHERE id=?", id); err != nil {

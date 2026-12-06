@@ -106,6 +106,7 @@ const settings = reactive<Record<string, string>>({
     site_name: "",
     site_description: "",
     submissions_enabled: "0",
+    submissions_auto_approve: "0",
     public_api_enabled: "0",
   }),
   dialog = ref(false),
@@ -987,6 +988,22 @@ Authorization: Bearer YOUR_API_KEY</pre>
               active-value="1"
               inactive-value="0"
               aria-label="接受资源提交"
+            />
+          </div>
+          <div v-if="read('submissions_auto_approve')" class="setting-row">
+            <div>
+              <strong>自动审核收录</strong>
+              <p>
+                开启后，类型和资料与 Telegram 公开预览一致的新申请将自动发布。
+                私人邀请、网站、无法确认类型或自改资料的申请仍需人工审核；已有申请不受影响。
+              </p>
+            </div>
+            <el-switch
+              :disabled="!can('update') || !write('submissions_auto_approve')"
+              v-model="settings.submissions_auto_approve"
+              active-value="1"
+              inactive-value="0"
+              aria-label="自动审核收录"
             />
           </div>
           <div v-if="read('public_api_enabled')" class="setting-row">

@@ -38,7 +38,7 @@ function submitNew() {
   Object.assign(form, {
     title: "",
     url: "",
-    type: "channel",
+    type: "auto",
     description: "",
     category_id: undefined,
   });
@@ -50,9 +50,18 @@ async function submit() {
   saving.value = true;
   errorForm.value = "";
   try {
-    await api("/user/api/submissions", form);
+    const result = await api<{ type: string; status: string }>(
+      "/user/api/submissions",
+      form,
+    );
     drawer.value = false;
-    ElMessage.success("提交成功，等待管理员审核");
+    const label = types[result.type];
+    const submission = label ? `「${label}」资源` : "资源";
+    ElMessage.success(
+      result.status === "approved"
+        ? `${submission}已自动通过审核并发布`
+        : `${submission}已提交，等待管理员审核`,
+    );
     tab.value = "submissions";
     await load();
   } catch (e) {
@@ -192,7 +201,7 @@ async function logout() {
       class="form-drawer"
       :close-on-click-modal="false"
       ><p class="drawer-intro">
-        提交后将由管理员审核，通过后会出现在网站与机器人搜索中。
+        提交后可在「我的提交」查看审核状态。通过后，资源会出现在网站和机器人搜索中。
       </p>
       <div v-if="errorForm" class="form-alert" role="alert">
         {{ errorForm }}
@@ -204,7 +213,7 @@ async function logout() {
       /><template #footer
         ><el-button @click="drawer = false">取消</el-button
         ><el-button type="primary" :loading="saving" @click="submit"
-          >提交审核</el-button
+          >提交收录</el-button
         ></template
       ></el-drawer
     >

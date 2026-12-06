@@ -276,6 +276,10 @@ func TestInstallFreshDatabaseAndRestart(t *testing.T) {
 	if count, _ := cCount(a.DB, "SELECT COUNT(*) FROM ts_resources"); count != 0 {
 		t.Fatal("installer inserted dummy resources")
 	}
+	setting, err := one(a.DB, "SELECT value FROM ts_settings WHERE name=?", settingSubmissionsAutoApprove)
+	if err != nil || str(setting["value"]) != "0" {
+		t.Fatal("installer did not initialize automatic submission approval to off", err)
+	}
 	access, err := a.AccessFor(integer(u["id"]))
 	if err != nil || !access.Super || !access.Has("access.manage") || len(access.Fields) < 10 {
 		t.Fatal("RBAC not initialized", err)

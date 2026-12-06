@@ -218,48 +218,60 @@ func (a *App) catalogReview(body Row, id, actor int64) (Row, error) {
 
 // The caller holds the submission row and its URL lock.
 func catalogReviewSubmission(tx *sql.Tx, row Row, status string, noteValue any, actor int64) error {
+	_, err := catalogResolveSubmission(tx, row, status, noteValue, actor, false)
+	return err
+}
+
+func catalogResolveSubmission(tx *sql.Tx, row Row, status string, noteValue any, actor int64, automatic bool) (int64, error) {
 	if str(row["status"]) != "pending" {
-		return catalogErr(409, "这条申请已经处理或更新，请刷新列表。")
+		return 0, catalogErr(409, "这条申请已经处理或更新，请刷新列表。")
 	}
 	if noteValue == nil {
 		noteValue = row["review_note"]
 	}
 	note, err := catalogText(noteValue, submissionReviewNoteLimit, false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	id := integer(row["id"])
 	data := Row{"status": status, "review_note": note, "reviewer_id": actor, "reviewed_at": now()}
+	if automatic {
+		data["reviewer_id"] = nil
+	}
+	var resourceID int64
 	if status == "approved" {
 		input := catalogMerge(row, Row{"status": "published"})
 		resource, err := catalogValidateResource(tx, input)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if err = catalogAvailable(tx, str(resource["url_hash"]), 0, id); err != nil {
-			return err
+			return 0, err
 		}
 		if cat := integer(resource["category_id"]); cat > 0 {
 			if _, err = catalogRecord(tx, "categories", cat, true); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		resource["source"] = "submission"
 		resource["owner_id"] = row["user_id"]
 		resource["created_at"] = now()
-		resourceID, err := catalogInsert(tx, "resources", resource)
+		resourceID, err = catalogInsert(tx, "resources", resource)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if err = updateResourceSearchTerms(tx, resourceID, resource, false); err != nil {
-			return err
+			return 0, err
 		}
 		data["resource_id"] = resourceID
 	}
 	if err = catalogUpdate(tx, "submissions", id, data); err != nil {
-		return err
+		return 0, err
 	}
-	return catalogAudit(tx, actor, "审核收录", fmt.Sprintf("申请 #%d · %s", id, status))
+	if automatic {
+		return resourceID, catalogAudit(tx, 0, "收录自动审核", fmt.Sprintf("申请 #%d · 资源 #%d", id, resourceID))
+	}
+	return resourceID, catalogAudit(tx, actor, "审核收录", fmt.Sprintf("申请 #%d · %s", id, status))
 }
 
 func (a *App) catalogSaveUser(input Row, id, actor int64) (Row, error) {

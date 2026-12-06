@@ -339,7 +339,7 @@ func (a *App) registerUserCatalog() {
 			catalogReply(w, nil, err)
 			return
 		}
-		out, err := a.Submit(id.ID, body)
+		out, err := a.submitWebCatalog(r.Context(), id.ID, body)
 		catalogReply(w, out, err)
 	})
 }

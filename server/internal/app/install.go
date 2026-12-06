@@ -691,7 +691,7 @@ func installIdentity(ctx context.Context, a *App, p *installPlan) error {
 	if _, err = tx.ExecContext(ctx, "INSERT INTO ts_admins(username,password_hash,display_name,is_super,status,created_at) VALUES(?,?,'系统管理员',1,1,?)", p.AdminUsername, p.PasswordHash, now()); err != nil {
 		return err
 	}
-	for key, val := range map[string]string{"site_name": p.SiteName, "public_api_enabled": "0", "submissions_enabled": "1", "bot_page_size": "12"} {
+	for key, val := range map[string]string{"site_name": p.SiteName, "public_api_enabled": "0", "submissions_enabled": "1", settingSubmissionsAutoApprove: "0", "bot_page_size": "12"} {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO ts_settings(name,value) VALUES(?,?)", key, val); err != nil {
 			return err
 		}

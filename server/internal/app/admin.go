@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -221,7 +222,15 @@ func (a *App) registerAdminCatalog() {
 	a.catalogAdmin("GET /admin/api/settings", "settings", "read", "record", false, func(r *http.Request, id *Identity, _ Row) (any, error) { return a.Settings(), nil })
 	a.catalogAdmin("POST /admin/api/settings", "settings", "update", "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 		return a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
-			for k, v := range body {
+			detail := "站点与访问设置已保存"
+			keys := make([]string, 0, len(body))
+			for k := range body {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			result := Row{}
+			for _, k := range keys {
+				v := body[k]
 				max := 500
 				if k == "site_name" {
 					max = 80
@@ -230,20 +239,29 @@ func (a *App) registerAdminCatalog() {
 				if err != nil {
 					return nil, err
 				}
-				if strings.HasSuffix(k, "_enabled") {
-					if _, err = catalogFlag(v); err != nil {
-						return nil, err
+				if strings.HasSuffix(k, "_enabled") || k == settingSubmissionsAutoApprove {
+					flag, flagErr := catalogFlag(v)
+					if flagErr != nil {
+						return nil, flagErr
 					}
-					text = fmt.Sprint(integer(v))
+					text = fmt.Sprint(flag)
+				}
+				if k == settingSubmissionsAutoApprove {
+					if text == "1" {
+						detail += "；自动审核收录：开启"
+					} else {
+						detail += "；自动审核收录：关闭"
+					}
 				}
 				if _, err = tx.Exec("INSERT INTO ts_settings(name,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=?", k, text, text); err != nil {
 					return nil, err
 				}
+				result[k] = text
 			}
-			if err := catalogAudit(tx, id.ID, "更新系统设置", "站点与访问设置已保存"); err != nil {
+			if err := catalogAudit(tx, id.ID, "更新系统设置", detail); err != nil {
 				return nil, err
 			}
-			return body, nil
+			return result, nil
 		})
 	})
 	a.catalogAdmin("GET /admin/api/keys", "keys", "read", "rows", false, func(r *http.Request, id *Identity, _ Row) (any, error) {

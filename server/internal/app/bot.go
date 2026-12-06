@@ -173,7 +173,12 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 			if e != nil {
 				return e
 			}
-			receipt := "收录申请 #" + str(row["id"]) + " 已提交，待审核。\n" + str(row["title"]) + "\n\n在「我的 → 我的提交记录」查看进度。"
+			status, recordHint := "已提交，待审核。", "查看进度"
+			if str(row["status"]) == "approved" {
+				status, recordHint = "已自动审核通过，现已收录。", "查看记录"
+			}
+			receipt := fmt.Sprintf("收录申请 #%s %s\n%s\n类型：%s\n\n在「我的 → 我的提交记录」%s。",
+				str(row["id"]), status, str(row["title"]), str(ResourceTypes[str(row["type"])]), recordHint)
 			if _, invite := telegramInviteURL(link); invite {
 				return a.botRecordText(ctx, botID, chatID, receipt+"\n通过审核后，邀请链接可出现在公开搜索中。", nil)
 			}

@@ -30,12 +30,16 @@ const linkPlaceholder = computed(() =>
     <el-form-item
       v-if="!admin || readable('title')"
       label="资源名称"
-      required
+      :required="model.type !== 'auto'"
       :error="errors.title"
       ><el-input
         :disabled="admin && !writable('title')"
         v-model="model.title"
-        placeholder="为资源起一个清晰的名字"
+        :placeholder="
+          model.type === 'auto'
+            ? '可留空，提交时从 Telegram 获取'
+            : '为资源起一个清晰的名字'
+        "
         maxlength="180"
         show-word-limit
     /></el-form-item>
@@ -54,7 +58,9 @@ const linkPlaceholder = computed(() =>
         {{
           model.type === "website"
             ? "支持公开的 http/https 网站地址；已收录或正在审核的链接不能重复提交。"
-            : "支持公开频道、群组、机器人或帖子链接。普通网址请选择「网站」类型。"
+            : model.type === "auto"
+              ? "支持 @用户名、公开链接和私人邀请。系统根据 Telegram 预览识别类型。"
+              : "支持公开频道、群组、机器人或帖子链接。普通网址请选择「网站」类型。"
         }}
       </div></el-form-item
     >
@@ -62,6 +68,9 @@ const linkPlaceholder = computed(() =>
       <el-form-item v-if="!admin || readable('type')" label="资源类型" required
         ><el-select v-model="model.type" :disabled="admin && !writable('type')"
           ><el-option
+            v-if="!admin"
+            label="自动识别（Telegram）"
+            value="auto" /><el-option
             v-for="(name, key) in types"
             :key="key"
             :label="name"

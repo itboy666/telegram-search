@@ -223,9 +223,12 @@ func (a *App) catalogTransaction(fn func(*sql.Tx) (Row, error)) (Row, error) {
 	}
 	return nil, catalogErr(409, "数据正在更新，请稍后重试。")
 }
+
+const settingSubmissionsAutoApprove = "submissions_auto_approve"
+
 func (a *App) Settings() Row {
-	out := Row{"site_name": "星索", "site_description": "发现值得收藏的 Telegram 资源", "public_api_enabled": "0", "submissions_enabled": "1"}
-	rows, err := query(a.DB, "SELECT name,value FROM ts_settings WHERE name IN ('site_name','site_description','public_api_enabled','submissions_enabled')")
+	out := Row{"site_name": "星索", "site_description": "发现值得收藏的 Telegram 资源", "public_api_enabled": "0", "submissions_enabled": "1", settingSubmissionsAutoApprove: "0"}
+	rows, err := query(a.DB, "SELECT name,value FROM ts_settings WHERE name IN ('site_name','site_description','public_api_enabled','submissions_enabled',?)", settingSubmissionsAutoApprove)
 	if err == nil {
 		for _, r := range rows {
 			out[str(r["name"])] = r["value"]
@@ -536,13 +539,23 @@ func (a *App) Submit(userID int64, input Row) (Row, error) {
 	return a.catalogSubmit(userID, input, 0)
 }
 
+func (a *App) limitCatalogSubmission(userID int64) error {
+	return a.RateLimit(fmt.Sprintf("submission:%d", userID), 10, 3600)
+}
+
 func (a *App) catalogSubmit(userID int64, input Row, actor int64) (Row, error) {
 	if str(a.Settings()["submissions_enabled"]) != "1" {
 		return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
 	}
-	if err := a.RateLimit(fmt.Sprintf("submission:%d", userID), 10, 3600); err != nil {
+	if err := a.limitCatalogSubmission(userID); err != nil {
 		return nil, err
 	}
+	return a.persistCatalogSubmission(userID, input, actor, false)
+}
+
+// Auto-approval eligibility comes from a server-side Telegram preview, not
+// from type/status flags in the request.
+func (a *App) persistCatalogSubmission(userID int64, input Row, actor int64, eligibleForAutoApproval bool) (Row, error) {
 	return a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
 		link, err := NormalizeResourceURL(str(input["url"]), str(input["type"]))
 		if err != nil {
@@ -573,14 +586,41 @@ func (a *App) catalogSubmit(userID int64, input Row, actor int64) (Row, error) {
 				return nil, err
 			}
 		}
+		// Use the policy visible at the decision point. Existing policy rows
+		// are share-locked until commit; absent settings use their defaults.
+		policy, err := query(tx, `SELECT name,value FROM ts_settings
+			WHERE name IN (?,?) ORDER BY name FOR SHARE`, settingSubmissionsAutoApprove, "submissions_enabled")
+		if err != nil {
+			return nil, err
+		}
+		flags := Row{"submissions_enabled": "1"}
+		for _, setting := range policy {
+			flags[str(setting["name"])] = setting["value"]
+		}
+		if str(flags["submissions_enabled"]) != "1" {
+			return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
+		}
 		s := Row{"user_id": userID, "created_at": now(), "status": "pending"}
 		for _, k := range []string{"title", "url", "url_hash", "type", "description", "category_id"} {
 			s[k] = data[k]
 		}
 		id, err := catalogInsert(tx, "submissions", s)
-		if err == nil && actor > 0 {
-			err = catalogAudit(tx, actor, "新增收录申请", fmt.Sprintf("申请 #%d · 用户 #%d", id, userID))
+		if err != nil {
+			return nil, err
 		}
-		return Row{"id": id, "status": "pending", "title": data["title"]}, err
+		result := Row{"id": id, "status": "pending", "title": data["title"], "type": data["type"]}
+		if eligibleForAutoApproval && actor == 0 && str(flags[settingSubmissionsAutoApprove]) == "1" {
+			s["id"] = id
+			resourceID, err := catalogResolveSubmission(tx, s, "approved", "系统自动审核通过", 0, true)
+			if err != nil {
+				return nil, err
+			}
+			result["status"], result["resource_id"] = "approved", resourceID
+		} else if actor > 0 {
+			if err := catalogAudit(tx, actor, "新增收录申请", fmt.Sprintf("申请 #%d · 用户 #%d", id, userID)); err != nil {
+				return nil, err
+			}
+		}
+		return result, nil
 	})
 }

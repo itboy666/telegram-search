@@ -14,6 +14,16 @@ import (
 )
 
 var telegramPageCount = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?: [0-9]{3})+) (?:members?|subscribers?)(?:,|$)`)
+var telegramPageStat = regexp.MustCompile(`^(?:[0-9]+(?:[,. ][0-9]+)*[kmb]?) (members?|subscribers?|monthly users?)(?:,|$)`)
+
+func telegramDetectedType(kind string) bool {
+	switch kind {
+	case "bot", "group", "channel", "video", "audio", "file", "article":
+		return true
+	default:
+		return false
+	}
+}
 
 func telegramMetadataMembers(extra string) int64 {
 	match := telegramPageCount.FindStringSubmatch(extra)
@@ -90,15 +100,84 @@ func nodeText(n *html.Node) string {
 	walk(n)
 	return strings.Join(strings.Fields(b.String()), " ")
 }
+
+func telegramProfileKind(doc *html.Node, linkPath string, invite bool) (string, int64) {
+	// The published page statistics are authoritative; don't infer bot
+	// identity from the username ending, title, or user-written description.
+	kind, members := "other", int64(0)
+	findNode(doc, func(n *html.Node) bool {
+		if !nodeClass(n, "tgme_page_extra") {
+			return false
+		}
+		extra := strings.ToLower(nodeText(n))
+		match := telegramPageStat.FindStringSubmatch(extra)
+		if match == nil {
+			return false
+		}
+		switch {
+		case strings.HasPrefix(match[1], "member"):
+			kind, members = "group", telegramMetadataMembers(extra)
+		case strings.HasPrefix(match[1], "subscriber"):
+			kind, members = "channel", telegramMetadataMembers(extra)
+		case !invite && strings.HasPrefix(match[1], "monthly user"):
+			// Monthly bot users aren't a group/channel member count.
+			kind = "bot"
+			return false
+		default:
+			return false
+		}
+		return true
+	})
+	if kind != "other" {
+		return kind, members
+	}
+
+	action := classNode(doc, "tgme_page_action")
+	if action == nil {
+		return "other", 0
+	}
+	findNode(action, func(n *html.Node) bool {
+		if n.Type != html.ElementNode || n.Data != "a" {
+			return false
+		}
+		target, err := url.Parse(nodeAttr(n, "href"))
+		if err != nil || target.Scheme != "tg" || target.User != nil {
+			return false
+		}
+		label := strings.ToLower(nodeText(n))
+		params := target.Query()
+		if invite {
+			if target.Host != "join" || params.Get("invite") != strings.TrimPrefix(linkPath, "+") {
+				return false
+			}
+			switch label {
+			case "join group", "join group chat":
+				kind = "group"
+			case "join channel":
+				kind = "channel"
+			}
+		} else if target.Host == "resolve" && strings.EqualFold(params.Get("domain"), linkPath) &&
+			(label == "start bot" || nodeClass(n, "tgme_action_bot")) {
+			kind = "bot"
+		}
+		return kind != "other"
+	})
+	return kind, 0
+}
+
 func parseTelegramMetadata(body, link string) (Row, error) {
 	doc, e := html.Parse(strings.NewReader(body))
 	if e != nil {
 		return nil, e
 	}
-	u, _ := url.Parse(link)
+	u, e := url.Parse(link)
+	if e != nil {
+		return nil, e
+	}
 	path := strings.Trim(u.Path, "/")
 	title, desc, kind := "", "", "other"
 	titleFallback := false
+	unverifiedMedia := false
 	var members int64
 	bad := func() (Row, error) {
 		return nil, &DomainError{Status: 422, Message: "无法获取该链接的公开标题，请确认链接有效且内容可公开访问。"}
@@ -112,6 +191,8 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 			return bad()
 		}
 		desc = nodeText(classNode(n, "tgme_widget_message_text"))
+		unverifiedMedia = classNode(n, "message_media_not_supported") != nil ||
+			classNode(n, "tgme_widget_message_media_not_supported") != nil
 		switch {
 		case classNode(n, "tgme_widget_message_video_player") != nil:
 			kind = "video"
@@ -147,18 +228,7 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 		}
 		titleFallback = telegramMetadataTitleFallback(title, path)
 		desc = nodeText(classNode(doc, "tgme_page_description"))
-		extra := strings.ToLower(nodeText(classNode(doc, "tgme_page_extra")))
-		switch {
-		case !invite && (strings.Contains(body, "tgme_action_bot") || strings.Contains(body, `data-bot`) || strings.Contains(body, "Send Message") && strings.HasSuffix(strings.ToLower(path), "bot")):
-			kind = "bot"
-		case strings.Contains(extra, "subscriber"):
-			kind = "channel"
-		case strings.Contains(extra, "member"):
-			kind = "group"
-		}
-		if kind == "group" || kind == "channel" {
-			members = telegramMetadataMembers(extra)
-		}
+		kind, members = telegramProfileKind(doc, path, invite)
 	}
 	if strings.TrimSpace(title) == "" {
 		return bad()
@@ -167,18 +237,57 @@ func parseTelegramMetadata(body, link string) (Row, error) {
 	if titleFallback {
 		data["title_fallback"] = true
 	}
+	if unverifiedMedia {
+		data["unverified_media"] = true
+	}
 	if members > 0 {
 		data["members"] = members
 	}
 	return data, nil
 }
 func (a *App) submitTelegram(ctx context.Context, userID int64, raw string) (Row, error) {
-	link, e := NormalizeResourceURL(raw, "other")
+	return a.submitTelegramWithFields(ctx, userID, Row{"url": raw})
+}
+
+func (a *App) submitWebCatalog(ctx context.Context, userID int64, input Row) (Row, error) {
+	switch kind := str(input["type"]); kind {
+	case "", "auto":
+		return a.submitTelegramWithFields(ctx, userID, input)
+	default:
+		if telegramDetectedType(kind) && str(a.Settings()[settingSubmissionsAutoApprove]) == "1" {
+			if _, invite := telegramInviteURL(str(input["url"])); !invite {
+				return a.submitTelegramWithFields(ctx, userID, input)
+			}
+		}
+		return a.Submit(userID, input)
+	}
+}
+
+func (a *App) submitTelegramWithFields(ctx context.Context, userID int64, input Row) (Row, error) {
+	kind := str(input["type"])
+	manual := kind != "" && kind != "auto"
+	linkType := "other"
+	if manual {
+		linkType = kind
+	}
+	link, e := NormalizeResourceURL(str(input["url"]), linkType)
 	if e != nil {
 		return nil, e
 	}
-	if str(a.Settings()["submissions_enabled"]) != "1" {
+	title, e := catalogText(input["title"], 180, false)
+	if e != nil {
+		return nil, e
+	}
+	description, e := catalogText(input["description"], 5000, false)
+	if e != nil {
+		return nil, e
+	}
+	settings := a.Settings()
+	if str(settings["submissions_enabled"]) != "1" {
 		return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
+	}
+	if manual && str(settings[settingSubmissionsAutoApprove]) != "1" {
+		return a.Submit(userID, input)
 	}
 	u, e := one(a.DB, "SELECT * FROM ts_users WHERE id=?", userID)
 	if e != nil {
@@ -199,15 +308,44 @@ func (a *App) submitTelegram(ctx context.Context, userID int64, raw string) (Row
 			return nil, &DomainError{Status: 409, Message: catalogDuplicateMessage(r, table == "submissions")}
 		}
 	}
+	// Claim the normal submission quota before any outgoing request.
+	if e = a.limitCatalogSubmission(userID); e != nil {
+		return nil, e
+	}
 	_, invite := telegramInviteURL(link)
 	meta, e := a.fetchTelegramMetadata(ctx, link)
+	eligible := e == nil && !invite &&
+		telegramDetectedType(str(meta["type"])) && !boolean(meta["title_fallback"]) && !boolean(meta["unverified_media"]) &&
+		(!manual || str(meta["type"]) == kind) &&
+		(title == "" || title == str(meta["title"])) && (description == "" || description == str(meta["description"]))
 	if e != nil {
-		if !invite || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil, e
 		}
-		meta = Row{"title": "Telegram 私人邀请", "type": "other", "url": link}
+		switch {
+		case manual:
+			return a.persistCatalogSubmission(userID, input, 0, false)
+		case invite:
+			meta = Row{"title": "Telegram 私人邀请", "type": "other", "url": link}
+		case title != "":
+			// The web form can provide a title even when Telegram can't
+			// confirm the type. Allow an administrator to review it.
+			meta = Row{"type": "other", "url": link}
+		default:
+			return nil, e
+		}
 	}
-	return a.Submit(userID, meta)
+	if manual && !eligible {
+		return a.persistCatalogSubmission(userID, input, 0, false)
+	}
+	if title != "" {
+		meta["title"] = title
+	}
+	if description != "" {
+		meta["description"] = description
+	}
+	meta["category_id"] = input["category_id"]
+	return a.persistCatalogSubmission(userID, meta, 0, eligible)
 }
 
 func (a *App) fetchTelegramMetadata(ctx context.Context, link string) (Row, error) {
@@ -224,6 +362,7 @@ func (a *App) fetchTelegramMetadata(ctx context.Context, link string) (Row, erro
 		return nil, e
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 StarIndex/1.0")
+	req.Header.Set("Accept-Language", "en")
 	res, e := client.Do(req)
 	if e != nil {
 		return nil, &DomainError{Status: 503, Message: "暂时无法获取链接标题，请稍后重新发送。"}
