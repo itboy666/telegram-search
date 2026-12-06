@@ -552,12 +552,11 @@ function reset() {
           :data="data.items"
           row-key="id"
           empty-text="当前没有收录申请"
+          class="admin-selectable-table"
           @selection-change="selectSubmissions"
           ><el-table-column
             v-if="showBatch"
             type="selection"
-            class-name="submission-selection"
-            label-class-name="submission-selection"
             width="52"
             :selectable="
               selectableSubmission
@@ -1306,16 +1305,6 @@ Authorization: Bearer YOUR_API_KEY</pre>
 }
 .submission-batch-actions .el-button + .el-button {
   margin-left: 0;
-}
-.table-panel :deep(.submission-selection .cell) {
-  display: block;
-  width: 100%;
-  padding-inline: 4px;
-}
-.table-panel :deep(.submission-selection .el-checkbox) {
-  justify-content: center;
-  width: 100%;
-  min-height: 44px;
 }
 .submission-batch-summary {
   margin: 0 0 16px;

@@ -477,13 +477,12 @@ onMounted(async () => {
         :data="data.items"
         row-key="id"
         empty-text="没有匹配的资源，试试调整筛选条件"
-        class="resource-table"
+        class="admin-selectable-table"
         @selection-change="selected = $event"
         ><el-table-column
           v-if="showBulk"
           type="selection"
           width="52"
-          class-name="resource-selection"
           :selectable="() => !bulkDisabled" /><AdminIdColumn /><el-table-column
           label="资源信息"
           min-width="260"
@@ -608,16 +607,6 @@ onMounted(async () => {
 .resource-bulk-actions :deep(.el-button) {
   min-height: 44px;
   margin-left: 0;
-}
-.resource-table :deep(.resource-selection .cell) {
-  display: block;
-  width: 100%;
-  padding-inline: 4px;
-}
-.resource-table :deep(.resource-selection .el-checkbox) {
-  justify-content: center;
-  width: 100%;
-  min-height: 44px;
 }
 .resource-refresh-result {
   padding: 12px 20px;

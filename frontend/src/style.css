@@ -245,6 +245,25 @@ main:focus {
   padding: 0 20px;
   line-height: 1.6;
 }
+/* The default 23px selection wrapper clips the larger checkbox hit area. */
+.admin-selectable-table .el-table__cell.el-table-column--selection {
+  padding-block: 0;
+}
+.admin-selectable-table .el-table__cell.el-table-column--selection > .cell {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: auto;
+  padding-inline: 4px;
+}
+.admin-selectable-table .el-table-column--selection .el-checkbox {
+  --el-checkbox-input-border: 1px solid
+    color-mix(in srgb, var(--muted) 78%, var(--surface));
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+}
 .el-table .el-button {
   height: 32px;
   padding: 0 5px;
