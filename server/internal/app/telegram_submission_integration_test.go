@@ -9,20 +9,17 @@ import (
 )
 
 func TestTelegramSubmitPublicAndPrivateLinks(t *testing.T) {
-	f := newBotCommerceFixture(t, 0)
-	user := integer(f.user["id"])
+	// Use a migrated scratch schema rather than depending on the developer's
+	// current database version or automatic approval settings.
+	a := newCatalogKeywordSearchFixture(t)
+	f := &botCommerceFixture{a: a, tgID: 8023456110, botID: 8023456111, nextMessage: 1000}
+	a.TelegramCall = f.transport
 	username := "fixture_" + randomHex(8)
 	code := "Invite_" + randomHex(10)
 	publicLink, inviteLink := "https://t.me/"+username, "https://t.me/+"+code
 	ctx := context.Background()
-	t.Cleanup(func() {
-		_, _ = f.a.DB.Exec("DELETE FROM ts_resources WHERE owner_id=? AND url_hash=?", user, hash(inviteLink))
-		_, _ = f.a.DB.Exec("DELETE FROM ts_submissions WHERE user_id=?", user)
-		_, _ = f.a.DB.Exec("DELETE FROM ts_link_locks WHERE url_hash IN (?,?)", hash(inviteLink), hash(publicLink))
-		_, _ = f.a.DB.Exec("DELETE FROM ts_rate_limits WHERE bucket=?", "submission:"+str(user))
-	})
 	fetches := 0
-	f.a.HTTP.Transport = commerceFixtureTransport(func(r *http.Request) (*http.Response, error) {
+	a.HTTP = &http.Client{Transport: commerceFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		fetches++
 		if r.Method != "GET" || r.URL.Host != "t.me" {
 			t.Fatal("unexpected preview request")
@@ -37,7 +34,7 @@ func TestTelegramSubmitPublicAndPrivateLinks(t *testing.T) {
 			t.Fatal("unexpected preview URL")
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})
+	})}
 	send := func(id int64, command string) Row {
 		t.Helper()
 		if err := f.a.handleUpdate(ctx, Row{"message": f.message(id, command)}, Row{"id": f.botID}); err != nil {
@@ -48,6 +45,11 @@ func TestTelegramSubmitPublicAndPrivateLinks(t *testing.T) {
 	if receipt := str(send(21, "/add\n@"+strings.ToUpper(username))["text"]); !strings.Contains(receipt, "公开开发群") || !strings.Contains(receipt, "我的提交记录") {
 		t.Fatal("public submission receipt missing title or next step", receipt)
 	}
+	public, err := one(a.DB, "SELECT user_id,members FROM ts_submissions WHERE url_hash=?", hash(publicLink))
+	if err != nil || integer(public["members"]) != 30 {
+		t.Fatal("public submission lost Telegram's member count", err)
+	}
+	user := integer(public["user_id"])
 	if receipt := str(send(22, "/add "+publicLink)["text"]); !strings.Contains(receipt, "请勿重复提交") {
 		t.Fatal("alias failed to deduplicate", receipt)
 	}

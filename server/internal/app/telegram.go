@@ -387,11 +387,13 @@ func iconCatalog(root string) Row {
 	return decode(string(b))
 }
 func (a *App) iconHTML(name string) string {
-	v := object(iconCatalog(a.Root)[name])
+	return telegramIconHTML(object(iconCatalog(a.Root)[name]))
+}
+func telegramIconHTML(v Row) string {
 	if str(v["id"]) == "" {
 		return ""
 	}
-	return `<tg-emoji emoji-id="` + str(v["id"]) + `">` + str(v["emoji"]) + `</tg-emoji>`
+	return `<tg-emoji emoji-id="` + escape(v["id"]) + `">` + escape(v["emoji"]) + `</tg-emoji>`
 }
 func (a *App) iconButton(name string, b Row) Row {
 	v := object(iconCatalog(a.Root)[name])

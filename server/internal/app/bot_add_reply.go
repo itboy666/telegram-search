@@ -1,0 +1,116 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"strings"
+)
+
+const botAddPromptText = "提交 Telegram 资源\n\n请直接回复这条消息，只发一个 @用户名、t.me 公开链接或完整的私人邀请链接，不用再输入 /add。\n\n审核通过后，链接可能出现在公开搜索中；请仅提交你有权分享的邀请。"
+
+func (a *App) botAddPrompt(ctx context.Context, chatID int64) error {
+	return a.botPanelText(ctx, chatID, botAddPromptText, Row{
+		"reply_markup": Row{"force_reply": true, "input_field_placeholder": "输入 @用户名 或 Telegram 链接"},
+	})
+}
+
+// Only native replies to the bot's current /add panel start a submission.
+// Unquoted text and replies to other messages keep their normal handlers.
+func (a *App) botAddReply(ctx context.Context, m Row, botID, chatID int64, text string) (bool, error) {
+	prompt := object(m["reply_to_message"])
+	promptID := integer(prompt["message_id"])
+	author := object(prompt["from"])
+	if promptID <= 0 || botID <= 0 || integer(author["id"]) != botID || !boolean(author["is_bot"]) || str(prompt["text"]) != botAddPromptText {
+		return false, nil
+	}
+	panel, err := one(a.DB, "SELECT message_id FROM ts_bot_chat_views WHERE bot_id=? AND chat_id=? AND view_key='panel'", botID, chatID)
+	if err != nil {
+		return true, err
+	}
+	if integer(panel["message_id"]) != promptID {
+		// An old invite reply must not fall through to search or wallet input.
+		return true, catalogErr(409, "这条收录提示已失效，请重新发送 /add 后回复新提示。")
+	}
+	if text == "" {
+		return true, catalogErr(422, "请回复收录提示，只发送一个 @用户名 或 Telegram 链接。")
+	}
+	return true, a.botSubmitLink(ctx, m, botID, chatID, text)
+}
+
+func (a *App) botSubmitLink(ctx context.Context, m Row, botID, chatID int64, link string) error {
+	user, err := a.telegramUser(object(m["from"]))
+	if err != nil {
+		return err
+	}
+	row, err := a.submitTelegram(ctx, integer(user["id"]), link)
+	if err != nil {
+		return err
+	}
+	_, invite := telegramInviteURL(link)
+	return a.botSendSubmissionReceipt(ctx, m, botID, chatID, row, invite)
+}
+
+func (a *App) botSendSubmissionReceipt(ctx context.Context, m Row, botID, chatID int64, row Row, invite bool) error {
+	params := Row{"parse_mode": "HTML"}
+	if !invite {
+		params = catalogMerge(replyContext(m), params)
+	}
+	icons := iconCatalog(a.Root)
+	receipt := botSubmissionReceipt(row, invite, icons, true)
+	err := a.botRecordText(ctx, botID, chatID, receipt, params)
+	var te *TelegramError
+	if errors.As(err, &te) && te.Code == 400 && strings.Contains(receipt, "<tg-emoji ") {
+		reason := strings.ToLower(te.Description)
+		if strings.Contains(reason, "emoji") || strings.Contains(reason, "parse entities") {
+			// Telegram rejected the message before delivery. Keep the same
+			// receipt and typography, using the icon pack's fallback emoji.
+			return a.botRecordText(ctx, botID, chatID, botSubmissionReceipt(row, invite, icons, false), params)
+		}
+	}
+	return err
+}
+
+func botSubmissionReceipt(row Row, invite bool, icons Row, custom bool) string {
+	line := func(icon, text string) string {
+		entry := object(icons[icon])
+		symbol := escape(entry["emoji"])
+		if custom && symbol != "" {
+			if tag := telegramIconHTML(entry); tag != "" {
+				symbol = tag
+			}
+		}
+		if symbol == "" {
+			return text
+		}
+		return symbol + " " + text
+	}
+	kind := str(row["type"])
+	typeLabel := str(ResourceTypes[kind])
+	if typeLabel == "" {
+		kind, typeLabel = "other", "其他"
+	}
+	if object(icons[kind])["emoji"] == nil {
+		kind = "file"
+	}
+	title := strings.Join(strings.Fields(str(row["title"])), " ")
+	if title == "" {
+		title = "未命名资源"
+	}
+	statusIcon, status, recordHint := "clock", "<b>待审核</b>", "查看进度"
+	if str(row["status"]) == "approved" {
+		statusIcon, status, recordHint = "check", "<b>已收录</b>（自动审核通过）", "查看详情"
+	}
+	lines := []string{
+		line("submit", "<b>收录申请</b> <code>#"+escape(row["id"])+"</code>"),
+		"",
+		"<b>" + escape(title) + "</b>",
+		line(kind, "类型："+escape(typeLabel)),
+		line(statusIcon, "状态："+status),
+		"",
+		line("file", "在「我的 → 我的提交记录」"+recordHint+"。"),
+	}
+	if invite {
+		lines = append(lines, "审核通过后，邀请链接可出现在公开搜索中。")
+	}
+	return strings.Join(lines, "\n")
+}

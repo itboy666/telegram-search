@@ -14,7 +14,7 @@ func TestTelegramMetadataRefreshParsing(t *testing.T) {
 		"1 member": 1, "1,234 subscribers": 1234, "3 456 members, 24 online": 3456,
 		"0 members": 0, "52 online": 0, "1.2K subscribers": 0, "999999999999999999999 subscribers": 0,
 	} {
-		if got := telegramMetadataMembers(extra); got != want {
+		if _, got := telegramMetadataStat(extra); got != want {
 			t.Errorf("count for %q = %d, want %d", extra, got, want)
 		}
 	}

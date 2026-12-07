@@ -13,8 +13,8 @@ import (
 	"golang.org/x/net/html"
 )
 
-var telegramPageCount = regexp.MustCompile(`^([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?: [0-9]{3})+) (?:members?|subscribers?)(?:,|$)`)
-var telegramPageStat = regexp.MustCompile(`^(?:[0-9]+(?:[,. ][0-9]+)*[kmb]?) (members?|subscribers?|monthly users?)(?:,|$)`)
+var telegramPageStat = regexp.MustCompile(`^([0-9]+(?:[,. ][0-9]+)*(?: ?[kmb])?) (members?|subscribers?|monthly users?)(?:,|$)`)
+var telegramExactCount = regexp.MustCompile(`^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,3}(?: [0-9]{3})+)$`)
 
 func telegramDetectedType(kind string) bool {
 	switch kind {
@@ -25,16 +25,27 @@ func telegramDetectedType(kind string) bool {
 	}
 }
 
-func telegramMetadataMembers(extra string) int64 {
-	match := telegramPageCount.FindStringSubmatch(extra)
+func telegramMetadataStat(extra string) (label string, count int64) {
+	// Preview pages may separate digits and words with non-breaking spaces.
+	match := telegramPageStat.FindStringSubmatch(strings.ToLower(strings.Join(strings.Fields(extra), " ")))
 	if match == nil {
-		return 0
+		return "", 0
 	}
-	count, err := strconv.ParseInt(strings.NewReplacer(",", "", " ", "").Replace(match[1]), 10, 64)
+	label = match[2]
+	if strings.HasPrefix(label, "monthly user") {
+		// Monthly bot users are not group members or channel subscribers.
+		return label, 0
+	}
+	if !telegramExactCount.MatchString(match[1]) {
+		// The label still establishes the type without establishing an exact count.
+		return label, 0
+	}
+	digits := strings.ReplaceAll(strings.ReplaceAll(match[1], ",", ""), " ", "")
+	count, err := strconv.ParseInt(digits, 10, 64)
 	if err != nil {
-		return 0
+		return label, 0
 	}
-	return count
+	return label, count
 }
 
 func telegramMetadataTitleFallback(title, path string) bool {
@@ -109,18 +120,13 @@ func telegramProfileKind(doc *html.Node, linkPath string, invite bool) (string, 
 		if !nodeClass(n, "tgme_page_extra") {
 			return false
 		}
-		extra := strings.ToLower(nodeText(n))
-		match := telegramPageStat.FindStringSubmatch(extra)
-		if match == nil {
-			return false
-		}
+		label, count := telegramMetadataStat(nodeText(n))
 		switch {
-		case strings.HasPrefix(match[1], "member"):
-			kind, members = "group", telegramMetadataMembers(extra)
-		case strings.HasPrefix(match[1], "subscriber"):
-			kind, members = "channel", telegramMetadataMembers(extra)
-		case !invite && strings.HasPrefix(match[1], "monthly user"):
-			// Monthly bot users aren't a group/channel member count.
+		case strings.HasPrefix(label, "member"):
+			kind, members = "group", count
+		case strings.HasPrefix(label, "subscriber"):
+			kind, members = "channel", count
+		case !invite && strings.HasPrefix(label, "monthly user"):
 			kind = "bot"
 			return false
 		default:
@@ -251,7 +257,7 @@ func (a *App) submitTelegram(ctx context.Context, userID int64, raw string) (Row
 
 func (a *App) submitWebCatalog(ctx context.Context, userID int64, input Row) (Row, error) {
 	switch kind := str(input["type"]); kind {
-	case "", "auto":
+	case "", "auto", "group", "channel":
 		return a.submitTelegramWithFields(ctx, userID, input)
 	default:
 		if telegramDetectedType(kind) && str(a.Settings()[settingSubmissionsAutoApprove]) == "1" {
@@ -286,7 +292,7 @@ func (a *App) submitTelegramWithFields(ctx context.Context, userID int64, input 
 	if str(settings["submissions_enabled"]) != "1" {
 		return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
 	}
-	if manual && str(settings[settingSubmissionsAutoApprove]) != "1" {
+	if manual && !telegramCountedChat(kind) && str(settings[settingSubmissionsAutoApprove]) != "1" {
 		return a.Submit(userID, input)
 	}
 	u, e := one(a.DB, "SELECT * FROM ts_users WHERE id=?", userID)
@@ -324,7 +330,7 @@ func (a *App) submitTelegramWithFields(ctx context.Context, userID int64, input 
 		}
 		switch {
 		case manual:
-			return a.persistCatalogSubmission(userID, input, 0, false)
+			return a.persistCatalogSubmission(userID, input, 0, false, 0)
 		case invite:
 			meta = Row{"title": "Telegram 私人邀请", "type": "other", "url": link}
 		case title != "":
@@ -335,8 +341,8 @@ func (a *App) submitTelegramWithFields(ctx context.Context, userID int64, input 
 			return nil, e
 		}
 	}
-	if manual && !eligible {
-		return a.persistCatalogSubmission(userID, input, 0, false)
+	if manual && (!eligible || str(settings[settingSubmissionsAutoApprove]) != "1") {
+		return a.persistCatalogSubmission(userID, input, 0, false, telegramChatMembers(kind, meta))
 	}
 	if title != "" {
 		meta["title"] = title
@@ -345,7 +351,38 @@ func (a *App) submitTelegramWithFields(ctx context.Context, userID int64, input 
 		meta["description"] = description
 	}
 	meta["category_id"] = input["category_id"]
-	return a.persistCatalogSubmission(userID, meta, 0, eligible)
+	return a.persistCatalogSubmission(userID, meta, 0, eligible, telegramChatMembers(str(meta["type"]), meta))
+}
+
+func telegramCountedChat(kind string) bool {
+	return kind == "group" || kind == "channel"
+}
+
+func telegramChatMembers(kind string, preview Row) int64 {
+	if !telegramCountedChat(kind) || kind != str(preview["type"]) {
+		return 0
+	}
+	return max(0, integer(preview["members"]))
+}
+
+// Admin creation is best-effort: a missing public count must not prevent
+// saving a valid resource, and no network request is made inside a write lock.
+func (a *App) previewTelegramChatMembers(ctx context.Context, rawURL, kind string) int64 {
+	if kind == "" {
+		kind = "channel" // Default for direct resource creation.
+	}
+	if !telegramCountedChat(kind) {
+		return 0
+	}
+	link, err := NormalizeResourceURL(rawURL, kind)
+	if err != nil || strings.Count(strings.TrimPrefix(link, "https://t.me"), "/") != 1 {
+		return 0
+	}
+	preview, err := a.fetchTelegramMetadata(ctx, link)
+	if err != nil {
+		return 0
+	}
+	return telegramChatMembers(kind, preview)
 }
 
 func (a *App) fetchTelegramMetadata(ctx context.Context, link string) (Row, error) {

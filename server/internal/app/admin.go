@@ -115,8 +115,18 @@ func (a *App) registerAdminCatalog() {
 	})
 	for _, entry := range []struct{ suffix, action string }{{"", "create"}, {"/{id}", "update"}} {
 		a.catalogAdmin("POST /admin/api/resources"+entry.suffix, "resources", entry.action, "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
-			if catalogID(r) == 0 && !catalogWritable(id.Access, "resources", "status") {
-				body["status"] = "hidden"
+			if catalogID(r) == 0 {
+				if !catalogWritable(id.Access, "resources", "status") {
+					body["status"] = "hidden"
+				}
+				if str(body["members"]) == "" && catalogWritable(id.Access, "resources", "members") {
+					if n := a.previewTelegramChatMembers(r.Context(), str(body["url"]), str(body["type"])); n > 0 {
+						body["members"] = n
+					}
+					if err := r.Context().Err(); err != nil {
+						return nil, err
+					}
+				}
 			}
 			return a.catalogSaveResource(body, catalogID(r), id.ID)
 		})
@@ -124,7 +134,7 @@ func (a *App) registerAdminCatalog() {
 			return a.catalogSaveCategory(body, catalogID(r), id.ID)
 		})
 		a.catalogAdmin("POST /admin/api/submissions"+entry.suffix, "submissions", entry.action, "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
-			return a.catalogSaveSubmission(body, catalogID(r), id.ID)
+			return a.catalogSaveSubmission(r.Context(), body, catalogID(r), id.ID)
 		})
 		a.catalogAdmin("POST /admin/api/users"+entry.suffix, "users", entry.action, "record", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 			if catalogID(r) == 0 {

@@ -536,26 +536,37 @@ func catalogValidateResource(db Queryer, input Row) (Row, error) {
 	return Row{"title": title, "url": link, "url_hash": hash(link), "description": description, "type": kind, "status": status, "status_reason": reason, "tags": tags, "category_id": category, "members": members, "featured": featured, "updated_at": now()}, nil
 }
 func (a *App) Submit(userID int64, input Row) (Row, error) {
-	return a.catalogSubmit(userID, input, 0)
+	return a.catalogSubmit(context.Background(), userID, input, 0)
 }
 
 func (a *App) limitCatalogSubmission(userID int64) error {
 	return a.RateLimit(fmt.Sprintf("submission:%d", userID), 10, 3600)
 }
 
-func (a *App) catalogSubmit(userID int64, input Row, actor int64) (Row, error) {
+func (a *App) catalogSubmit(ctx context.Context, userID int64, input Row, actor int64) (Row, error) {
 	if str(a.Settings()["submissions_enabled"]) != "1" {
 		return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
 	}
 	if err := a.limitCatalogSubmission(userID); err != nil {
 		return nil, err
 	}
-	return a.persistCatalogSubmission(userID, input, actor, false)
+	var members int64
+	if actor > 0 {
+		members = a.previewTelegramChatMembers(ctx, str(input["url"]), str(input["type"]))
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return a.persistCatalogSubmission(userID, input, actor, false, members)
 }
 
-// Auto-approval eligibility comes from a server-side Telegram preview, not
-// from type/status flags in the request.
-func (a *App) persistCatalogSubmission(userID int64, input Row, actor int64, eligibleForAutoApproval bool) (Row, error) {
+// Approval eligibility and member counts come from the server-side preview,
+// never from the submission request body.
+func (a *App) persistCatalogSubmission(userID int64, input Row, actor int64, eligibleForAutoApproval bool, members int64) (Row, error) {
+	input = catalogMerge(input, Row{"members": nil})
+	if members > 0 {
+		input["members"] = members
+	}
 	return a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
 		link, err := NormalizeResourceURL(str(input["url"]), str(input["type"]))
 		if err != nil {
@@ -601,7 +612,7 @@ func (a *App) persistCatalogSubmission(userID int64, input Row, actor int64, eli
 			return nil, catalogErr(403, "暂未开放资源提交，请稍后再来。")
 		}
 		s := Row{"user_id": userID, "created_at": now(), "status": "pending"}
-		for _, k := range []string{"title", "url", "url_hash", "type", "description", "category_id"} {
+		for _, k := range []string{"title", "url", "url_hash", "type", "description", "category_id", "members"} {
 			s[k] = data[k]
 		}
 		id, err := catalogInsert(tx, "submissions", s)

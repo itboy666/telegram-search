@@ -16,6 +16,7 @@ const migrationLockName = "starindex_go_migration"
 const groupWelcomeMigration = "014_group_welcome"
 const groupSearchRightsMigration = "015_group_search_rights"
 const resourceSearchMigration = "016_resource_search_terms"
+const submissionMembersMigration = "017_submission_members"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
@@ -25,7 +26,7 @@ var (
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -96,6 +97,7 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 	columns := map[string]map[string]string{
 		"ts_users":        {"submission_allowed": "TINYINT UNSIGNED NOT NULL DEFAULT 1", "submission_note": "VARCHAR(500) NOT NULL DEFAULT ''"},
 		"ts_resources":    {"status_reason": "VARCHAR(500) NOT NULL DEFAULT ''", "like_count": "BIGINT UNSIGNED NOT NULL DEFAULT 0"},
+		"ts_submissions":  {"members": "BIGINT UNSIGNED NULL"},
 		"ts_bot_sessions": {"page_size": "TINYINT UNSIGNED NOT NULL DEFAULT 5", "filters_expanded": "TINYINT UNSIGNED NOT NULL DEFAULT 1", "search_token": "VARCHAR(64) NOT NULL DEFAULT ''"},
 		"ts_bot_groups": {
 			"message_max_chars":    "INT UNSIGNED NOT NULL DEFAULT 0",

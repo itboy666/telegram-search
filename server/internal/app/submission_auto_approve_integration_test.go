@@ -109,6 +109,7 @@ func TestSubmissionAutoApprovalRulesMySQL(t *testing.T) {
 		prefix + "autoreview_conflict":     channelMarkup,
 		prefix + "autoreview_custom":       channelMarkup,
 		prefix + "autoreview_description":  channelMarkup,
+		prefix + "autoreview_admin":        groupMarkup,
 		prefix + "autoreview_unknown":      `<div class="tgme_page_title">类型待辨别</div>`,
 		prefix + "autoreview_unavailable":  `<title>Telegram</title>`,
 		prefix + "autoreview_manual_empty": `<title>Telegram</title>`,
@@ -182,7 +183,7 @@ func TestSubmissionAutoApprovalRulesMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		link := prefix + "autoreview_admin"
-		result, err := a.catalogSubmit(reviewUser, Row{"url": link, "title": "后台录入留待审核", "type": "group"}, admin)
+		result, err := a.catalogSubmit(context.Background(), reviewUser, Row{"url": link, "title": "后台录入留待审核", "type": "group"}, admin)
 		if err != nil {
 			t.Fatal(err)
 		}

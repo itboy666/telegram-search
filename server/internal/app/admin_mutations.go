@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -120,7 +121,7 @@ func (a *App) catalogSaveCategory(input Row, id, actor int64) (Row, error) {
 		return Row{"id": id}, err
 	})
 }
-func (a *App) catalogSaveSubmission(input Row, id, actor int64) (Row, error) {
+func (a *App) catalogSaveSubmission(ctx context.Context, input Row, id, actor int64) (Row, error) {
 	if err := catalogOnly(input, "title url type description category_id user_id"); err != nil {
 		return nil, err
 	}
@@ -129,7 +130,7 @@ func (a *App) catalogSaveSubmission(input Row, id, actor int64) (Row, error) {
 		if user < 1 {
 			return nil, catalogErr(422, "请填写真实的提交用户 ID。")
 		}
-		result, err := a.catalogSubmit(user, input, actor)
+		result, err := a.catalogSubmit(ctx, user, input, actor)
 		if err != nil {
 			return nil, err
 		}
@@ -176,6 +177,9 @@ func (a *App) catalogSaveSubmission(input Row, id, actor int64) (Row, error) {
 		fields := Row{}
 		for _, k := range []string{"title", "url", "url_hash", "type", "description", "category_id"} {
 			fields[k] = data[k]
+		}
+		if str(current["url_hash"]) != str(data["url_hash"]) || str(current["type"]) != str(data["type"]) {
+			fields["members"] = nil // The old preview is not evidence for a changed link/type.
 		}
 		if err = catalogUpdate(tx, "submissions", id, fields); err != nil {
 			return nil, err

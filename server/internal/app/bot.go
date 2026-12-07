@@ -114,6 +114,11 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		if command == "start" && strings.HasPrefix(arg, "join_") && chatID > 0 {
 			return a.JoinVerificationStart(ctx, m, botID, strings.TrimPrefix(arg, "join_"))
 		}
+		if command == "" && chatID > 0 {
+			if handled, e := a.botAddReply(ctx, m, botID, chatID, text); e != nil || handled {
+				return e
+			}
+		}
 		if handled, e := a.JoinVerificationText(ctx, m, botID); e != nil || handled {
 			return e
 		}
@@ -162,27 +167,10 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 				return a.sendText(ctx, chatID, "请私聊机器人发送 /add 链接 提交收录。", replyContext(m))
 			}
 			if arg == "" {
-				return a.botPanelText(ctx, chatID, botAddHelp, nil)
+				return a.botAddPrompt(ctx, chatID)
 			}
-			user, e := a.telegramUser(from)
-			if e != nil {
-				return e
-			}
-			link, _, _ := strings.Cut(arg, "|")
-			row, e := a.submitTelegram(ctx, integer(user["id"]), link)
-			if e != nil {
-				return e
-			}
-			status, recordHint := "已提交，待审核。", "查看进度"
-			if str(row["status"]) == "approved" {
-				status, recordHint = "已自动审核通过，现已收录。", "查看记录"
-			}
-			receipt := fmt.Sprintf("收录申请 #%s %s\n%s\n类型：%s\n\n在「我的 → 我的提交记录」%s。",
-				str(row["id"]), status, str(row["title"]), str(ResourceTypes[str(row["type"])]), recordHint)
-			if _, invite := telegramInviteURL(link); invite {
-				return a.botRecordText(ctx, botID, chatID, receipt+"\n通过审核后，邀请链接可出现在公开搜索中。", nil)
-			}
-			return a.botRecordText(ctx, botID, chatID, receipt, replyContext(m))
+			link, _, _ := strings.Cut(arg, "|") // Keep accepting legacy direct command syntax.
+			return a.botSubmitLink(ctx, m, botID, chatID, link)
 		case "search":
 			if arg == "" {
 				if chatID > 0 {

@@ -104,8 +104,8 @@ func (a *App) syncBotCommands(ctx context.Context) error {
 	return nil
 }
 
-const botAddHelp = "提交 Telegram 资源\n\n发送 /add @用户名 或 /add https://t.me/用户名。\n私人群组和频道也可用 /add 后加完整邀请链接，支持 t.me/+… 和 t.me/joinchat/…。\n\n提交后由管理员审核。审核通过的链接可在公开搜索中找到，请提交你有权分享的邀请。"
+const botAddHelp = "提交 Telegram 资源\n\n发送 /add 后，直接回复机器人的提示并粘贴链接；也可一次发送 /add @用户名 或 /add https://t.me/用户名。\n私人群组和频道请提交完整邀请链接，支持 t.me/+… 和 t.me/joinchat/…。\n\n审核通过后，链接可能出现在公开搜索中；请仅提交你有权分享的邀请。"
 
-const botPrivateHelp = "发送关键词或 /search 关键词 搜索全部资源，可按群组、频道、帖子等分类筛选。\n/discover 发现全部资源\n/add @用户名或链接 申请收录，也支持私人邀请\n/account 我的账户与提交记录\n/wallet 余额、账单与继续填写\n/recharge 充值余额\n/ads 购买广告位\n/cancel 退出当前填写（不撤销已创建订单）\n/login 获取网站登录码（可选）\n/start 返回主菜单\n\n充值和广告购买可直接在当前私聊完成。结果按钮仅限搜索者本人操作，有效期 2 小时。"
+const botPrivateHelp = "发送关键词或 /search 关键词 搜索全部资源，可按群组、频道、帖子等分类筛选。\n/discover 发现全部资源\n/add 申请收录，可回复提示发送链接，也可直接使用 /add 链接\n/account 我的账户与提交记录\n/wallet 余额、账单与继续填写\n/recharge 充值余额\n/ads 购买广告位\n/cancel 退出当前填写（不撤销已创建订单）\n/login 获取网站登录码（可选）\n/start 返回主菜单\n\n充值和广告购买可直接在当前私聊完成。结果按钮仅限搜索者本人操作，有效期 2 小时。"
 
 const botGroupHelp = "直接发送关键词，例如：服务器，即可搜索全部资源，无需 @机器人。\n/search 关键词 搜索全部资源\n/discover 发现全部资源\n/help 群内搜索帮助\n\n可按群组、频道、帖子等分类筛选，翻页和筛选仅限发起搜索的人操作，有效期 2 小时。结果会回复对应关键词消息。"
