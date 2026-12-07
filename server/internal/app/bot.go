@@ -13,6 +13,12 @@ import (
 
 func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 	botID := integer(bot["id"])
+	if post, ok := u["channel_post"]; ok {
+		return a.handleChannelPost(ctx, object(post), botID, integer(u["update_id"]), false)
+	}
+	if post, ok := u["edited_channel_post"]; ok {
+		return a.handleChannelPost(ctx, object(post), botID, integer(u["update_id"]), true)
+	}
 	if event, ok := u["my_chat_member"]; ok {
 		return a.Membership(ctx, object(event), botID)
 	}

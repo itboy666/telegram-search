@@ -239,6 +239,16 @@ func (a *App) RunBot(ctx context.Context) error {
 		stopGroups()
 		<-groupDone
 	}()
+	channelCtx, stopChannels := context.WithCancel(ctx)
+	channelDone := make(chan struct{})
+	go func() {
+		defer close(channelDone)
+		a.RunChannelNotices(channelCtx)
+	}()
+	defer func() {
+		stopChannels()
+		<-channelDone
+	}()
 	version, blocked := "", ""
 	commandsSynced := false
 	var commandsRetryAt time.Time
@@ -316,7 +326,7 @@ func (a *App) RunBot(ctx context.Context) error {
 		}
 		a.cleanupBotMessages(ctx, integer(bot["id"]), 0, 8)
 		a.setWorkerState("bot", Row{"state": "running", "heartbeat": time.Now().Unix(), "offset": offset, "last_error": nil, "pid": os.Getpid()})
-		result, e := a.telegramRaw(ctx, str(cred["token"]), "getUpdates", Row{"offset": offset, "timeout": 20, "allowed_updates": []string{"message", "edited_message", "callback_query", "my_chat_member", "chat_member"}})
+		result, e := a.telegramRaw(ctx, str(cred["token"]), "getUpdates", Row{"offset": offset, "timeout": 20, "allowed_updates": []string{"message", "edited_message", "channel_post", "edited_channel_post", "callback_query", "my_chat_member", "chat_member"}})
 		if ctx.Err() != nil {
 			break
 		}

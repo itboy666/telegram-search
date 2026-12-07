@@ -55,4 +55,6 @@ curl -fsS https://idcso.iid.hk/healthz
 
 包含 `017_submission_members` 的版本应在构建成功后、重启服务前执行上述迁移命令，避免新进程在收录人数列尚未创建时处理投稿。迁移仅添加可空字段，旧版进程可继续使用升级后的数据库。
 
+包含 `018_channel_ingestion` 的版本同样应在重启前完成迁移，再显式启用需要自动收录的频道，详见[频道自动收录](channel-ingestion.md)。未配置的频道不会自动入库。
+
 服务器配置和密钥集中保存在项目目录的 `.env`、`.bot-token.key`、`.commerce.key`，随数据库一并独立备份。

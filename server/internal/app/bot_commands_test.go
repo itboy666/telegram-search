@@ -67,7 +67,12 @@ func TestBotCommandMenusSeparateChatRoles(t *testing.T) {
 		}
 	}
 	for _, command := range botGroupAdminCommands() {
-		if botCommandAllowed(command.Command, "private") || botCommandAllowed(command.Command, "group") {
+		// /ads is also the private advertising purchase entry point. Its
+		// group meaning must still go through the role-checked dispatcher.
+		if botCommandAllowed(command.Command, "private") != (command.Command == "ads") {
+			t.Fatalf("unexpected private behavior for group-management command: %s", command.Command)
+		}
+		if !botGroupAdminCommand(command.Command) || botCommandAllowed(command.Command, "group") || botCommandAllowed(command.Command, "supergroup") {
 			t.Fatalf("group-management command bypassed the role-checked handler: %s", command.Command)
 		}
 	}
@@ -128,8 +133,8 @@ func TestBotCommandServerChatBoundary(t *testing.T) {
 		}
 	}
 	for _, command := range botGroupAdminCommands() {
-		if botCommandAllowed(command.Command, "private") {
-			t.Fatal("private chat accepted group setting", command.Command)
+		if botCommandAllowed(command.Command, "private") != (command.Command == "ads") {
+			t.Fatal("private chat did not distinguish advertising purchases from group settings", command.Command)
 		}
 	}
 	for _, command := range []string{"account", "wallet", "recharge", "ads", "cancel", "login", "add", "search", "discover", "help", "start"} {

@@ -178,14 +178,19 @@ func (f *botGroupFixture) joinAs(status string) {
 
 func assertBotGroupWelcome(t *testing.T, text string, ready bool) {
 	t.Helper()
-	requiredText := []string{"管理员", "/groupsettings"}
+	requiredText := []string{"管理员", "搜索验证", "新人验证", "消息限制", "广告拦截", "防刷屏"}
 	if ready {
-		requiredText = append(requiredText, "服务器", "无需输入 /search", "回复对应消息", "/captcha emoji", "/ads on", "/flood on")
+		requiredText = append(requiredText, "群搜索已开启", "直接发送关键词即可搜索", "回复对应消息")
+	} else {
+		requiredText = append(requiredText, "群搜索暂未开启", "将机器人设为管理员", "全部适用的群管理权限")
 	}
 	for _, required := range requiredText {
 		if !strings.Contains(text, required) {
 			t.Fatalf("membership welcome omitted %q", required)
 		}
+	}
+	if strings.Contains(text, "/") {
+		t.Fatal("membership welcome exposed hidden commands or website URLs")
 	}
 	for _, hint := range []string{"BotFather", "/setprivacy", "群隐私模式", "重新添加机器人入群"} {
 		if strings.Contains(text, hint) {
@@ -309,7 +314,7 @@ func TestBotGroupCommandRolesRemainEnforced(t *testing.T) {
 		}
 		return transport(ctx, method, params)
 	}
-	for _, command := range []string{"/groupsettings", "/welcome off"} {
+	for _, command := range []string{"/groupsettings", "/welcome off", "/ads on"} {
 		f.calls = nil
 		f.update(Row{"message": catalogMerge(f.message(), Row{"text": command, "from": other})})
 		if !strings.Contains(f.lastMessage(), "管理员") || !strings.Contains(f.lastMessage(), "邀请") || !f.welcomeEnabled() {

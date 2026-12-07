@@ -30,6 +30,9 @@ func main() {
 	path := fs.String("file", "", "JSON or CSV resource file")
 	source := fs.String("source", "go_import", "provenance source label")
 	apply := fs.Bool("apply", false, "insert importer rows (default dry run)")
+	channel := fs.String("channel", "", "public Telegram channel username or URL")
+	disable := fs.Bool("disable", false, "disable automatic ingestion for the selected channel")
+	status := fs.Bool("status", false, "show channel ingestion status without changing configuration")
 	_ = fs.Parse(args)
 	abs, e := filepath.Abs(*root)
 	if e != nil {
@@ -67,6 +70,19 @@ func main() {
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(report)
 		return
+	case "channel-ingest":
+		var report app.Row
+		var e error
+		if *status {
+			report, e = a.ChannelIngestionStatus(ctx, *channel)
+		} else {
+			report, e = a.ConfigureChannelIngestion(ctx, *channel, !*disable)
+		}
+		if e != nil {
+			log.Fatal(e)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
 	case "bot":
 		if e = a.RunBot(ctx); e != nil {
 			log.Fatal(e)
@@ -76,7 +92,7 @@ func main() {
 		a.RunCommerce(ctx)
 		return
 	default:
-		log.Fatal("支持命令：all / serve / bot / commerce / migrate / import / maintain")
+		log.Fatal("支持命令：all / serve / bot / commerce / migrate / import / maintain / channel-ingest")
 	}
 }
 
