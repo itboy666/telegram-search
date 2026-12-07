@@ -9,20 +9,25 @@ import (
 
 func TestBotSubmissionReceiptLayout(t *testing.T) {
 	icons := iconCatalog("../../..")
-	pending := Row{"id": 23, "title": "示例 & <群组>\n中转站", "type": "group", "status": "pending"}
+	const url = "https://t.me/example_group"
+	pending := Row{"id": 23, "title": "示例 & <群组>\n中转站", "url": url, "type": "group", "status": "pending"}
 	text := botSubmissionReceipt(pending, false, icons, true)
-	for _, expected := range []string{
-		telegramIconHTML(object(icons["submit"])) + " <b>收录申请</b> <code>#23</code>",
-		"\n\n<b>示例 &amp; &lt;群组&gt; 中转站</b>\n",
+	fields := []string{
+		telegramIconHTML(object(icons["edit"])) + " 标题：<b>示例 &amp; &lt;群组&gt; 中转站</b>",
+		telegramIconHTML(object(icons["link"])) + ` 链接：<a href="` + url + `">` + url + `</a>`,
 		telegramIconHTML(object(icons["group"])) + " 类型：群组",
 		telegramIconHTML(object(icons["clock"])) + " 状态：<b>待审核</b>",
+	}
+	for _, expected := range []string{
+		telegramIconHTML(object(icons["submit"])) + " <b>收录申请</b> <code>#23</code>",
+		"\n\n" + strings.Join(fields, "\n") + "\n\n",
 		"\n\n" + telegramIconHTML(object(icons["file"])) + " 在「我的 → 我的提交记录」查看进度。",
 	} {
 		if !strings.Contains(text, expected) {
 			t.Fatalf("receipt missing %q: %q", expected, text)
 		}
 	}
-	if strings.Count(text, "<tg-emoji ") != 4 || strings.Contains(text, "<群组>") || strings.Contains(text, "邀请链接") {
+	if strings.Count(text, "<tg-emoji ") != 6 || strings.Contains(text, "<群组>") || strings.Contains(text, "邀请链接") {
 		t.Fatalf("incorrect custom icons, escaping or invite content: %q", text)
 	}
 	approved := botSubmissionReceipt(catalogMerge(pending, Row{"status": "approved", "type": "channel"}), false, icons, true)
@@ -32,7 +37,9 @@ func TestBotSubmissionReceiptLayout(t *testing.T) {
 		t.Fatalf("incorrect approved receipt: %q", approved)
 	}
 	invite := botSubmissionReceipt(catalogMerge(pending, Row{"url": "https://t.me/+UnlistedInvite"}), true, icons, true)
-	if !strings.Contains(invite, "邀请链接可出现在公开搜索中") || strings.Contains(invite, "UnlistedInvite") {
+	if !strings.Contains(invite, "链接：私人邀请链接（已隐藏）") ||
+		!strings.Contains(invite, "邀请链接可出现在公开搜索中") ||
+		strings.Contains(invite, "UnlistedInvite") || strings.Contains(invite, "<a ") {
 		t.Fatalf("incorrect private invitation disclosure: %q", invite)
 	}
 }
@@ -40,7 +47,7 @@ func TestBotSubmissionReceiptLayout(t *testing.T) {
 func TestBotSubmissionReceiptFallback(t *testing.T) {
 	a := &App{Root: "../../.."}
 	m := Row{"message_id": 42}
-	receipt := Row{"id": 23, "title": "示例 & 群组", "type": "group", "status": "pending"}
+	receipt := Row{"id": 23, "title": "示例 & 群组", "url": "https://t.me/example_group", "type": "group", "status": "pending"}
 	cases := []struct {
 		name      string
 		invite    bool
@@ -64,7 +71,11 @@ func TestBotSubmissionReceiptFallback(t *testing.T) {
 				}
 				return nil, nil
 			}
-			err := a.botSendSubmissionReceipt(context.Background(), m, 1, 2, receipt, c.invite)
+			row := receipt
+			if c.invite {
+				row = catalogMerge(receipt, Row{"url": "https://t.me/+UnlistedInvite"})
+			}
+			err := a.botSendSubmissionReceipt(context.Background(), m, 1, 2, row)
 			if !c.wantRetry {
 				if !errors.Is(err, c.firstErr) || len(payloads) != 1 {
 					t.Fatalf("unexpected retry: %d requests, %v", len(payloads), err)
@@ -78,8 +89,15 @@ func TestBotSubmissionReceiptFallback(t *testing.T) {
 				t.Fatal("initial attempt did not use Telegram iOS Icons")
 			}
 			p := payloads[1]
-			if text := str(p["text"]); strings.Contains(text, "<tg-emoji") || !strings.Contains(text, "👥 类型：群组") || !strings.Contains(text, "<b>示例 &amp; 群组</b>") {
+			if text := str(p["text"]); strings.Contains(text, "<tg-emoji") || !strings.Contains(text, "👥 类型：群组") || !strings.Contains(text, "标题：<b>示例 &amp; 群组</b>") {
 				t.Fatalf("fallback lost formatting or retained custom emoji: %q", text)
+			}
+			link := `链接：<a href="https://t.me/example_group">https://t.me/example_group</a>`
+			if c.invite {
+				link = "链接：私人邀请链接（已隐藏）"
+			}
+			if !strings.Contains(str(p["text"]), link) || strings.Contains(str(p["text"]), "UnlistedInvite") {
+				t.Fatalf("fallback changed link visibility: %v", p)
 			}
 			if str(p["parse_mode"]) != "HTML" || !boolean(object(p["link_preview_options"])["is_disabled"]) {
 				t.Fatalf("fallback lost Telegram formatting options: %v", p)

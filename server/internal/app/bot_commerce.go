@@ -123,17 +123,17 @@ func (a *App) botCommerceCallback(ctx context.Context, cb Row, botID int64) erro
 			return err
 		}
 		if s == nil || expired(s["expires_at"]) {
-			return cErr(409, "操作已过期，请发送 /wallet 重新打开；已创建的订单仍可查询。")
+			return cErr(409, "操作已过期；已创建的订单仍可查询。请发送 /start 后点击「我的」继续。")
 		}
 		if integer(s["message_id"]) != integer(m["message_id"]) || integer(s["revision"]) != integer(parts[2]) {
-			return cErr(409, "页面已经更新，请使用最新按钮，或发送 /wallet 恢复。")
+			return cErr(409, "页面已经更新，请使用最新按钮继续；也可发送 /start 后点击「我的」重新打开。")
 		}
 		user, err := a.telegramUser(from)
 		if err != nil {
 			return err
 		}
 		if integer(user["id"]) != integer(s["user_id"]) {
-			return cErr(403, "账号绑定已变更，请发送 /wallet 重新打开。")
+			return cErr(403, "账号绑定已变更，请发送 /start 后点击「我的」重新打开。")
 		}
 		_ = a.answerCallback(ctx, cb, "正在处理", false)
 		p := decode(str(s["payload"]))
@@ -148,9 +148,9 @@ func (a *App) botCommerceCallback(ctx context.Context, cb Row, botID int64) erro
 func (a *App) botCommerceFeedback(ctx context.Context, chat int64, err error) error {
 	var ce *commerceError
 	var de *DomainError
-	text := "暂时未能完成操作。已创建的订单会保留，请发送 /wallet 查看状态后重试。"
+	text := "暂时未能完成操作。已创建的订单会保留，请使用当前按钮重试，或发送 /start 后点击「我的」查看。"
 	if errors.As(err, &ce) || errors.As(err, &de) {
-		text = err.Error() + "\n\n可继续使用当前按钮，或发送 /wallet 恢复操作。"
+		text = err.Error() + "\n\n可继续使用当前按钮，或发送 /start 后点击「我的」重新打开。"
 	}
 	return a.sendText(ctx, chat, text, nil)
 }
@@ -323,7 +323,7 @@ func (a *App) botCommerceAction(ctx context.Context, s, p Row, action string) er
 			p["ad_id"], s["state"] = order["id"], "ad_detail"
 			return nil
 		}
-		return cErr(422, "按钮无效，请发送 /wallet。")
+		return cErr(422, "按钮已失效，请发送 /start 后点击「我的」重新打开。")
 	}
 	return nil
 }
@@ -383,20 +383,20 @@ func (a *App) botCommerceText(ctx context.Context, m Row, botID int64) (bool, er
 			return err
 		}
 		if expired(s["expires_at"]) {
-			return cErr(409, "填写已超时，请发送 /wallet 重新开始；这条消息没有用于搜索。")
+			return cErr(409, "填写已超时，请发送 /start 后点击「我的」重新开始；这条消息没有用于搜索。")
 		}
 		if !slices.Contains(waiting, str(s["state"])) || integer(m["message_id"]) <= integer(s["last_input_id"]) {
 			return nil
 		}
 		if reply := integer(object(m["reply_to_message"])["message_id"]); reply > 0 && reply != integer(s["message_id"]) {
-			return cErr(409, "这条回复对应旧步骤，请根据最新提示填写，或发送 /wallet 恢复。")
+			return cErr(409, "这条回复对应旧步骤，请根据最新提示填写，或发送 /start 后点击「我的」重新打开。")
 		}
 		user, err := a.telegramUser(from)
 		if err != nil {
 			return err
 		}
 		if integer(user["id"]) != integer(s["user_id"]) {
-			return cErr(403, "账号绑定已变更，请发送 /wallet。")
+			return cErr(403, "账号绑定已变更，请发送 /start 后点击「我的」重新打开。")
 		}
 		p := decode(str(s["payload"]))
 		inputState := str(s["state"])
@@ -473,7 +473,7 @@ func (a *App) botCommerceInput(ctx context.Context, s, p, m Row) error {
 		}
 		ad["keyword"], s["state"] = strings.ToLower(text), "ad_confirm"
 	default:
-		return cErr(409, "当前没有等待填写的内容，请发送 /wallet。")
+		return cErr(409, "当前没有等待填写的内容，请发送 /start 后点击「我的」继续。")
 	}
 	if len(ad) > 0 {
 		p["ad"] = ad

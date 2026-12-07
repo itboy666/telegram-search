@@ -46,11 +46,11 @@ func (a *App) botSubmitLink(ctx context.Context, m Row, botID, chatID int64, lin
 	if err != nil {
 		return err
 	}
-	_, invite := telegramInviteURL(link)
-	return a.botSendSubmissionReceipt(ctx, m, botID, chatID, row, invite)
+	return a.botSendSubmissionReceipt(ctx, m, botID, chatID, row)
 }
 
-func (a *App) botSendSubmissionReceipt(ctx context.Context, m Row, botID, chatID int64, row Row, invite bool) error {
+func (a *App) botSendSubmissionReceipt(ctx context.Context, m Row, botID, chatID int64, row Row) error {
+	_, invite := telegramInviteURL(str(row["url"]))
 	params := Row{"parse_mode": "HTML"}
 	if !invite {
 		params = catalogMerge(replyContext(m), params)
@@ -96,6 +96,12 @@ func botSubmissionReceipt(row Row, invite bool, icons Row, custom bool) string {
 	if title == "" {
 		title = "未命名资源"
 	}
+	link := "—"
+	if invite {
+		link = "私人邀请链接（已隐藏）"
+	} else if url := escape(row["url"]); url != "" {
+		link = `<a href="` + url + `">` + url + `</a>`
+	}
 	statusIcon, status, recordHint := "clock", "<b>待审核</b>", "查看进度"
 	if str(row["status"]) == "approved" {
 		statusIcon, status, recordHint = "check", "<b>已收录</b>（自动审核通过）", "查看详情"
@@ -103,7 +109,8 @@ func botSubmissionReceipt(row Row, invite bool, icons Row, custom bool) string {
 	lines := []string{
 		line("submit", "<b>收录申请</b> <code>#"+escape(row["id"])+"</code>"),
 		"",
-		"<b>" + escape(title) + "</b>",
+		line("edit", "标题：<b>"+escape(title)+"</b>"),
+		line("link", "链接："+link),
 		line(kind, "类型："+escape(typeLabel)),
 		line(statusIcon, "状态："+status),
 		"",

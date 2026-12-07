@@ -42,8 +42,9 @@ func TestTelegramSubmitPublicAndPrivateLinks(t *testing.T) {
 		}
 		return object(f.calls[len(f.calls)-1]["params"])
 	}
-	if receipt := str(send(21, "/add\n@"+strings.ToUpper(username))["text"]); !strings.Contains(receipt, "公开开发群") || !strings.Contains(receipt, "我的提交记录") {
-		t.Fatal("public submission receipt missing title or next step", receipt)
+	if receipt := str(send(21, "/add\n@"+strings.ToUpper(username))["text"]); !strings.Contains(receipt, "标题：<b>公开开发群</b>") ||
+		!strings.Contains(receipt, `链接：<a href="`+publicLink+`">`+publicLink+`</a>`) || !strings.Contains(receipt, "我的提交记录") {
+		t.Fatal("public submission receipt missing title, canonical link, or next step", receipt)
 	}
 	public, err := one(a.DB, "SELECT user_id,members FROM ts_submissions WHERE url_hash=?", hash(publicLink))
 	if err != nil || integer(public["members"]) != 30 {
@@ -54,7 +55,8 @@ func TestTelegramSubmitPublicAndPrivateLinks(t *testing.T) {
 		t.Fatal("alias failed to deduplicate", receipt)
 	}
 	params := send(23, "/add https://t.me/joinchat/"+code)
-	if receipt := str(params["text"]); !strings.Contains(receipt, "Telegram 私人邀请") || strings.Contains(receipt, code) || params["reply_parameters"] != nil {
+	if receipt := str(params["text"]); !strings.Contains(receipt, "标题：<b>Telegram 私人邀请</b>") ||
+		!strings.Contains(receipt, "链接：私人邀请链接（已隐藏）") || strings.Contains(receipt, code) || params["reply_parameters"] != nil {
 		t.Fatal("private receipt missing or exposed invite")
 	}
 	if receipt := str(send(24, "/add tg://join?invite="+code)["text"]); !strings.Contains(receipt, "请勿重复提交") || fetches != 2 {

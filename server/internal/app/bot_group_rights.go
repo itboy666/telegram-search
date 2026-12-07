@@ -56,7 +56,7 @@ func groupRightsMessage(missing string) string {
 	if missing != "" {
 		text += "\n缺少权限：" + missing
 	}
-	return text + "\n授权后可发送 /groupsettings 重新检查。"
+	return text + "\n授权后请在群内重新检查权限。"
 }
 
 func (a *App) saveGroupSearchPermissions(botID int64, chat, member Row) ([]string, error) {

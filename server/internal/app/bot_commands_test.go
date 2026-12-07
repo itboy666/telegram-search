@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,13 +13,14 @@ import (
 func TestBotCommandMenusSeparateChatRoles(t *testing.T) {
 	scopes := map[string]map[string]string{}
 	for _, menu := range botCommandMenus() {
-		if _, duplicate := scopes[menu.Scope]; duplicate {
-			t.Fatal("duplicate scope", menu.Scope)
+		scopeKey := menu.Scope + ":" + menu.LanguageCode
+		if _, duplicate := scopes[scopeKey]; duplicate {
+			t.Fatal("duplicate scope", scopeKey)
 		}
 		commands := map[string]string{}
 		for _, command := range menu.Commands {
 			if _, duplicate := commands[command.Command]; duplicate {
-				t.Fatal("duplicate command", menu.Scope, command.Command)
+				t.Fatal("duplicate command", scopeKey, command.Command)
 			}
 			if !regexp.MustCompile(`^[a-z0-9_]{1,32}$`).MatchString(command.Command) || utf8.RuneCountInString(command.Description) < 1 || utf8.RuneCountInString(command.Description) > 256 {
 				t.Fatal("invalid Telegram command", command)
@@ -28,34 +28,48 @@ func TestBotCommandMenusSeparateChatRoles(t *testing.T) {
 			commands[command.Command] = command.Description
 		}
 		if len(commands) == 0 || len(commands) > 100 {
-			t.Fatal("invalid command count", menu.Scope)
+			t.Fatal("invalid command count", scopeKey)
 		}
-		scopes[menu.Scope] = commands
+		scopes[scopeKey] = commands
 	}
-	if len(scopes) != 4 {
-		t.Fatal("missing chat role scopes")
+	if len(scopes) != 8 {
+		t.Fatal("missing global or Chinese-language chat role scopes")
 	}
-	group, private, admin := scopes["all_group_chats"], scopes["all_private_chats"], scopes["all_chat_administrators"]
-	if len(group) != 4 || !reflect.DeepEqual(group, scopes["default"]) {
-		t.Fatal("default and group menus must contain only search/help")
-	}
-	for _, command := range []string{"start", "search", "discover", "help"} {
-		if group[command] == "" || admin[command] == "" || private[command] == "" {
-			t.Fatal("missing search command", command)
-		}
-	}
-	for _, command := range []string{"add", "account", "wallet", "recharge", "cancel", "login"} {
-		if private[command] == "" || group[command] != "" || admin[command] != "" {
-			t.Fatal("personal command escaped private scope", command)
-		}
-	}
-	for _, command := range []string{"groupsettings", "captcha", "maxlength", "joinverify", "welcome", "adwords", "allowdomain", "flood", "media", "forwards"} {
-		if admin[command] == "" || group[command] != "" || private[command] != "" {
-			t.Fatal("group management command escaped administrator scope", command)
+	for _, language := range []string{"", "zh"} {
+		for _, scope := range []string{"default", "all_private_chats", "all_group_chats", "all_chat_administrators"} {
+			scopeKey := scope + ":" + language
+			commands := scopes[scopeKey]
+			if len(commands) != 1 || commands["start"] != "开始使用" {
+				t.Fatalf("Telegram menu scope %q must show only /start: %#v", scopeKey, commands)
+			}
+			for _, forbidden := range []string{"http", "https", "网站", "域名", "网址", "domain", "t.me"} {
+				if strings.Contains(strings.ToLower(commands["start"]), forbidden) {
+					t.Fatalf("command menu exposed website information %q", forbidden)
+				}
+			}
 		}
 	}
-	if !strings.Contains(private["ads"], "购买") || !strings.Contains(admin["ads"], "拦截") || group["ads"] != "" {
-		t.Fatal("/ads must describe its separate private and administrator functions")
+	for _, command := range []string{"search", "discover", "add", "account", "wallet", "recharge", "ads", "cancel", "login", "help"} {
+		if !botCommandAllowed(command, "private") {
+			t.Fatalf("hiding a command disabled its private handler: %s", command)
+		}
+		for _, shownMenu := range botCommandMenus() {
+			for _, shown := range shownMenu.Commands {
+				if shown.Command == command {
+					t.Fatalf("hidden command remains visible: %s", command)
+				}
+			}
+		}
+	}
+	for _, command := range []string{"search", "discover", "help"} {
+		if !botCommandAllowed(command, "group") || !botCommandAllowed(command, "supergroup") {
+			t.Fatalf("hiding a command disabled its group handler: %s", command)
+		}
+	}
+	for _, command := range botGroupAdminCommands() {
+		if botCommandAllowed(command.Command, "private") || botCommandAllowed(command.Command, "group") {
+			t.Fatalf("group-management command bypassed the role-checked handler: %s", command.Command)
+		}
 	}
 }
 
@@ -84,11 +98,13 @@ func TestBotCommandSynchronizationPayloadAndRecovery(t *testing.T) {
 	if err := a.syncBotCommands(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 4 {
-		t.Fatal("retry must converge all four scopes")
+	if len(calls) != 8 {
+		t.Fatal("retry must converge all global and Chinese-language scopes")
 	}
-	for i, scope := range []string{"default", "all_private_chats", "all_group_chats", "all_chat_administrators"} {
-		if str(object(calls[i]["scope"])["type"]) != scope || len(rowsOf(calls[i]["commands"])) == 0 || calls[i]["language_code"] != "" {
+	for i, menu := range botCommandMenus() {
+		commands := rowsOf(calls[i]["commands"])
+		if str(object(calls[i]["scope"])["type"]) != menu.Scope || len(commands) != 1 ||
+			str(commands[0]["command"]) != "start" || str(calls[i]["language_code"]) != menu.LanguageCode {
 			t.Fatal("invalid scope registration payload", calls[i])
 		}
 	}
@@ -100,36 +116,34 @@ func TestBotCommandSynchronizationPayloadAndRecovery(t *testing.T) {
 
 func TestBotCommandServerChatBoundary(t *testing.T) {
 	for _, kind := range []string{"group", "supergroup"} {
-		for _, command := range []string{"add", "account", "wallet", "recharge", "cancel", "login"} {
+		for _, command := range []string{"add", "account", "wallet", "recharge", "cancel", "login", "groupsettings"} {
 			if botCommandAllowed(command, kind) {
-				t.Fatal("typed personal command accepted in group", command, kind)
+				t.Fatal("private or role-checked command accepted by the ordinary group dispatcher", command, kind)
 			}
 		}
-		for _, command := range []string{"", "start", "search", "discover", "help", "groupsettings", "ads"} {
+		for _, command := range []string{"", "start", "search", "discover", "help"} {
 			if !botCommandAllowed(command, kind) {
 				t.Fatal("search or role-checked group command rejected", command, kind)
 			}
 		}
 	}
 	for _, command := range botGroupAdminCommands() {
-		if command.Command != "ads" && botCommandAllowed(command.Command, "private") {
+		if botCommandAllowed(command.Command, "private") {
 			t.Fatal("private chat accepted group setting", command.Command)
 		}
 	}
-	for _, command := range []string{"account", "wallet", "recharge", "ads", "cancel", "login", "add", "start"} {
+	for _, command := range []string{"account", "wallet", "recharge", "ads", "cancel", "login", "add", "search", "discover", "help", "start"} {
 		if !botCommandAllowed(command, "private") {
-			t.Fatal("private command missing", command)
+			t.Fatal("hidden private command handler was disabled", command)
 		}
 	}
-	for _, privateCommand := range []string{"/account", "/wallet", "/recharge", "/ads", "/cancel", "/login", "/add", "钱包", "网站登录"} {
-		if strings.Contains(botGroupHelp, privateCommand) {
-			t.Fatal("group help exposes personal function", privateCommand)
+	for _, hiddenText := range []string{"/search", "/discover", "/add", "/account", "/wallet", "/login", "https://", "t.me/"} {
+		if strings.Contains(botGroupHelp, hiddenText) || strings.Contains(botPrivateHelp, hiddenText) || strings.Contains(botAddHelp, hiddenText) {
+			t.Fatal("help text exposes hidden command or website domain", hiddenText)
 		}
 	}
-	for _, groupCommand := range botGroupAdminCommands() {
-		if groupCommand.Command != "ads" && strings.Contains(botPrivateHelp, "/"+groupCommand.Command) {
-			t.Fatal("private help exposes group configuration", groupCommand.Command)
-		}
+	if strings.Contains(botGroupHelp, "/") || strings.Contains(botPrivateHelp, "/") || strings.Contains(botAddHelp, "/") {
+		t.Fatal("help text should describe actions without displaying slash commands")
 	}
 }
 

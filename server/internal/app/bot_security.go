@@ -661,14 +661,14 @@ func groupSearchWelcome(missing []string) string {
 	if len(missing) > 0 {
 		text += groupRightsMessage(strings.Join(missing, "、"))
 	} else {
-		text += "✅ 群搜索已开启。直接发送关键词，例如：服务器，即可搜索，无需输入 /search。结果会回复对应消息。"
+		text += "✅ 群搜索已开启。直接发送关键词即可搜索，结果会回复对应消息。"
 	}
-	return text + "\n\n邀请机器人入群的人、群主和当前管理员可发送 /groupsettings 查看及配置本群设置。\n/captcha emoji 搜索验证\n/joinverify emoji 新人入群验证\n/maxlength 200 限制消息字符数\n/welcome on 开启入群欢迎\n/ads on 拦截普通成员链接\n/flood on 开启防刷屏"
+	return text + "\n\n群管理员可配置搜索验证、新人验证、消息限制、入群欢迎、广告拦截和防刷屏。"
 }
 func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, argument string) error {
 	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
 	if chat >= 0 {
-		return a.securitySend(ctx, m, "请在要管理的群里发送 /groupsettings。仅邀请人、群主及当前管理员可以配置。")
+		return a.securitySend(ctx, m, "请在要管理的群内操作。仅邀请人、群主和当前管理员可以配置群设置。")
 	}
 	if err := a.RateLimit(fmt.Sprintf("group-config:%d:%d:%d", botID, chat, user), 6, 60); err != nil {
 		return err
@@ -706,13 +706,13 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 		changes["join_verify_mode"] = arg
 	case "welcome", "media", "forwards":
 		if arg != "on" && arg != "off" {
-			return a.securitySend(ctx, m, "用法：/"+command+" on|off")
+			return a.securitySend(ctx, m, "请提供有效的开关参数：on 或 off。")
 		}
 		field := map[string]string{"welcome": "welcome_enabled", "media": "block_media", "forwards": "block_forwards"}[command]
 		changes[field] = arg == "on"
 	case "captcha":
 		if arg == "" {
-			return a.securitySend(ctx, m, "用法：/captcha off|emoji|button|text|math|sequence|random|inherit")
+			return a.securitySend(ctx, m, "请提供有效的搜索验证方式。")
 		}
 		if !boolean(a.securitySettings()["allow_group_override"]) {
 			return catalogErr(403, "总后台已统一管理群搜索验证，本群不能覆盖。")
@@ -773,7 +773,7 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	if missing != "" {
 		rights = groupRightsMessage(missing)
 	}
-	text := fmt.Sprintf("%s\n\n%s\n\n搜索验证：%s\n来源：%s\n新人验证：%s（%d 秒，最多 %d 次）\n消息字数上限：%d（0 关闭）\n入群欢迎：%t\n媒体拦截：%t，转发拦截：%t\n广告规则：%s\n防刷屏：%s\n\n/captcha emoji（off / button / text / math / sequence / random / inherit）\n/joinverify emoji（off / button / text / math / sequence / random）\n/maxlength 200（0–4096）\n/welcome on|off\n/media on|off\n/forwards on|off\n/ads on（off / links / keywords / strict）\n/adwords 关键词一|关键词二\n/allowdomain example.com|example.org\n/flood on（off 或 4–30）\n\n新人验证独立于搜索验证，禁言后在机器人私聊回答。adwords、allowdomain 使用 clear 清空。群主与管理员免拦截。", title, rights, securityModeNames[str(p["mode"])], origin, securityModeNames[str(row["join_verify_mode"])], integer(row["join_timeout_seconds"]), integer(row["join_max_attempts"]), integer(row["message_max_chars"]), boolean(row["welcome_enabled"]), boolean(row["block_media"]), boolean(row["block_forwards"]), map[string]string{"off": "关闭", "links": "拦截链接", "keywords": "拦截关键词", "strict": "链接及关键词"}[str(row["ad_mode"])], flood)
+	text := fmt.Sprintf("%s\n\n%s\n\n搜索验证：%s\n来源：%s\n新人验证：%s（%d 秒，最多 %d 次）\n消息字数上限：%d（0 关闭）\n入群欢迎：%t\n媒体拦截：%t，转发拦截：%t\n广告规则：%s\n防刷屏：%s\n\n可配置项目：搜索验证方式、新人验证方式、消息字数上限、入群欢迎、媒体与转发拦截、广告规则及关键词、允许名单、防刷屏。\n\n新人验证独立于搜索验证，禁言后在机器人私聊回答；词表可清空。群主与管理员免拦截。", title, rights, securityModeNames[str(p["mode"])], origin, securityModeNames[str(row["join_verify_mode"])], integer(row["join_timeout_seconds"]), integer(row["join_max_attempts"]), integer(row["message_max_chars"]), boolean(row["welcome_enabled"]), boolean(row["block_media"]), boolean(row["block_forwards"]), map[string]string{"off": "关闭", "links": "拦截链接", "keywords": "拦截关键词", "strict": "链接及关键词"}[str(row["ad_mode"])], flood)
 	return a.securitySend(ctx, m, text)
 }
 func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {

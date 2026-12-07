@@ -629,7 +629,7 @@ func (a *App) persistCatalogSubmission(userID int64, input Row, actor int64, eli
 		if err != nil {
 			return nil, err
 		}
-		result := Row{"id": id, "status": "pending", "title": data["title"], "type": data["type"]}
+		result := Row{"id": id, "status": "pending", "title": data["title"], "url": data["url"], "type": data["type"]}
 		if eligibleForAutoApproval && actor == 0 && str(flags[settingSubmissionsAutoApprove]) == "1" {
 			s["id"] = id
 			resourceID, err := catalogResolveSubmission(tx, s, "approved", "系统自动审核通过", 0, true)

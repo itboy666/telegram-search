@@ -147,7 +147,7 @@ func (a *App) botCommerceView(s Row) (string, [][]Row, error) {
 			rows = append(rows, []Row{button("继续购买广告", "resume", "star")})
 		}
 	case "recharge_proof":
-		text = title("edit", "提交转账凭证") + "充值订单：#" + str(p["recharge_id"]) + "\n\n直接发送 5–500 字说明（付款人、时间、转账编号），或发送转账截图。\n支持 JPEG、PNG、WebP 图片，最大 5 MB；截图可附上说明。\n\n提交后等待后台核账，无需打开网站。"
+		text = title("edit", "提交转账凭证") + "充值订单：#" + str(p["recharge_id"]) + "\n\n直接发送 5–500 字说明（付款人、时间、转账编号），或发送转账截图。\n支持 JPEG、PNG、WebP 图片，最大 5 MB；截图可附上说明。\n\n提交后等待后台核账，可直接在机器人内查看订单状态。"
 	case "recharge_txid":
 		text = title("edit", "提交交易哈希") + "充值订单：#" + str(p["recharge_id"]) + "\n\n请发送 TRON 链上的 64 位交易哈希（TXID）。\n系统会核对币种、地址、金额、付款时间和确认状态。\n\n不要发送钱包私钥或助记词。"
 	case "slots":
@@ -181,7 +181,7 @@ func (a *App) botCommerceView(s Row) (string, [][]Row, error) {
 		if state == "ad_content" {
 			rows = append(rows, []Row{button("跳过正文", "skip", "right")})
 		}
-		text += "\n\n草稿保留 30 分钟；/wallet 继续，/cancel 退出。"
+		text += "\n\n草稿保留 30 分钟；使用下方按钮继续或退出填写。"
 	case "ad_confirm":
 		text = title("star", "广告预览 · 确认购买") + "广告位：" + escape(str(ad["quoted_name"])) + "\n类型：" + escape(adKinds[str(ad["quoted_kind"])]) + "\n投放时长：" + str(ad["quoted_days"]) + " 天\n本次扣款：<b>" + escape(str(ad["quoted_price"])) + " USDT</b>\n可用余额：" + balance + " USDT"
 		if str(ad["quoted_target"]) != "" {
@@ -228,7 +228,7 @@ func (a *App) botCommerceView(s Row) (string, [][]Row, error) {
 			return "", nil, e
 		}
 	default:
-		return "", nil, cErr(409, "页面已失效，请发送 /account 重新打开。")
+		return "", nil, cErr(409, "页面已失效，请发送 /start 后点击「我的」重新打开。")
 	}
 	if state != "home" {
 		if slices.Contains([]string{"recharge_amount", "recharge_confirm", "recharge_proof", "recharge_txid", "slot", "ad_title", "ad_url", "ad_content", "ad_keyword", "ad_confirm"}, state) {
