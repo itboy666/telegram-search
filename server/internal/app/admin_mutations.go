@@ -10,6 +10,10 @@ import (
 const submissionReviewNoteLimit = 500
 
 func (a *App) catalogSaveResource(input Row, id, actor int64) (Row, error) {
+	return a.catalogSaveResourceWithAccess(input, id, actor, nil)
+}
+
+func (a *App) catalogSaveResourceWithAccess(input Row, id, actor int64, access *Access) (Row, error) {
 	return a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
 		id := id
 		old := Row{}
@@ -40,11 +44,17 @@ func (a *App) catalogSaveResource(input Row, id, actor int64) (Row, error) {
 			if str(current["url_hash"]) != str(old["url_hash"]) {
 				return nil, catalogErr(409, "资源已更新，请刷新后重试。")
 			}
+			old = current
 			merged = catalogMerge(current, input)
 		}
 		data, err := catalogValidateResource(tx, merged)
 		if err != nil {
 			return nil, err
+		}
+		if access != nil && !catalogWritable(access, "resources", "tags") {
+			// A restricted editor may update the description and its derived
+			// search terms, but cannot rewrite a read-only metadata field.
+			data["tags"] = str(old["tags"])
 		}
 		if str(data["url"]) != link {
 			return nil, catalogErr(409, "资源已更新，请刷新后重试。")

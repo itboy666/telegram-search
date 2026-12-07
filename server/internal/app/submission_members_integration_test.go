@@ -265,7 +265,7 @@ func TestSubmissionMembersMigrationPreservesExistingRowsMySQL(t *testing.T) {
 		}
 	}
 	status, err = readDatabaseUpgradeStatus(ctx, app.DB)
-	if err != nil || !status.UpToDate || status.CurrentVersion != submissionMembersMigration {
+	if err != nil || !status.UpToDate || status.CurrentVersion != migrationVersions[len(migrationVersions)-1] {
 		t.Fatalf("submission members migration did not finish: %+v, %v", status, err)
 	}
 }

@@ -128,7 +128,7 @@ func (a *App) registerAdminCatalog() {
 					}
 				}
 			}
-			return a.catalogSaveResource(body, catalogID(r), id.ID)
+			return a.catalogSaveResourceWithAccess(body, catalogID(r), id.ID, id.Access)
 		})
 		a.catalogAdmin("POST /admin/api/categories"+entry.suffix, "categories", entry.action, "result", true, func(r *http.Request, id *Identity, body Row) (any, error) {
 			return a.catalogSaveCategory(body, catalogID(r), id.ID)

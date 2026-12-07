@@ -695,10 +695,16 @@
   color: var(--ink);
   margin-bottom: 10px;
   font-size: 16px;
+  min-width: 0;
+  overflow: hidden;
 }
 .discovery-v2 .public-resource h3 button {
   line-height: 1.7;
   min-height: 28px;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .discovery-v2 .public-resource h3 button:hover {
   color: var(--primary);

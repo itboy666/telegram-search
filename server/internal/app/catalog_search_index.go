@@ -165,18 +165,105 @@ func (a *App) backfillResourceSearchBatch(ctx context.Context) (int, error) {
 	return scanned, nil
 }
 
+// backfillResourceMetadataBatch uses a separate checkpoint so upgrading the
+// metadata rules also revisits resources whose original search index is complete.
+// Source locks precede reads and term writes, as they do in the regular indexer.
+func (a *App) backfillResourceMetadataBatch(ctx context.Context) (int, error) {
+	tx, err := a.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	var cursor int64
+	if err = tx.QueryRowContext(ctx, "SELECT last_resource_id FROM ts_resource_search_state WHERE id=2 FOR UPDATE").Scan(&cursor); err != nil {
+		// During a rolling upgrade the original indexer must keep working even
+		// if migration 019 has not yet enabled this one-time metadata pass.
+		if errors.Is(err, sql.ErrNoRows) || resourceSearchIndexMissing(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,title,description,tags,url,type
+		FROM ts_resources WHERE id>? ORDER BY id LIMIT ? FOR UPDATE`, cursor, resourceSearchBackfillBatchSize)
+	if err != nil {
+		return 0, err
+	}
+	lastID := cursor
+	documents := make([]resourceSearchDocument, 0, resourceSearchBackfillBatchSize)
+	for rows.Next() {
+		var id int64
+		var title, description, tags, url, resourceType string
+		if err = rows.Scan(&id, &title, &description, &tags, &url, &resourceType); err != nil {
+			break
+		}
+		lastID = id
+		documents = append(documents, resourceSearchDocument{id, Row{
+			"title": title, "description": description, "tags": tags, "url": url, "type": resourceType,
+		}})
+	}
+	_ = rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	scanned := len(documents)
+	if err != nil || scanned == 0 {
+		return 0, err
+	}
+
+	ids := make([]any, 0, scanned)
+	placeholders := make([]string, 0, scanned)
+	for _, document := range documents {
+		data := document.data
+		if str(data["type"]) != "website" {
+			if _, urlErr := NormalizeResourceURL(str(data["url"]), "other"); urlErr == nil {
+				tags := catalogMetadataTags(str(data["title"]), str(data["description"]), str(data["tags"]))
+				if tags != str(data["tags"]) {
+					if _, err = tx.ExecContext(ctx, "UPDATE ts_resources SET tags=? WHERE id=?", tags, document.id); err != nil {
+						return 0, err
+					}
+					data["tags"] = tags
+				}
+			}
+		}
+		ids = append(ids, document.id)
+		placeholders = append(placeholders, "?")
+	}
+	// Delete only locked resource IDs, not an ID range that could include an
+	// earlier allocated but concurrently committed row.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM ts_resource_search_terms WHERE resource_id IN ("+strings.Join(placeholders, ",")+")", ids...); err != nil {
+		return 0, err
+	}
+	if err = insertResourceSearchTerms(ctx, tx, documents); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE ts_resource_search_state SET last_resource_id=? WHERE id=2", lastID); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return scanned, nil
+}
+
 func (a *App) RunResourceSearchIndex(ctx context.Context) {
 	for ctx.Err() == nil {
 		batchContext, cancel := context.WithTimeout(ctx, 8*time.Second)
 		scanned, err := a.backfillResourceSearchBatch(batchContext)
 		cancel()
+		metadataContext, metadataCancel := context.WithTimeout(ctx, 8*time.Second)
+		metadataScanned, metadataErr := a.backfillResourceMetadataBatch(metadataContext)
+		metadataCancel()
 		pause := 10 * time.Second
-		if err != nil {
+		if err != nil || metadataErr != nil {
 			pause = 30 * time.Second
-			if !resourceSearchIndexMissing(err) && ctx.Err() == nil {
+			if err != nil && !resourceSearchIndexMissing(err) && ctx.Err() == nil {
 				log.Printf("search index: 本轮历史资源索引构建未完成（%T），将在下轮重试", err)
 			}
-		} else if scanned == resourceSearchBackfillBatchSize {
+			if metadataErr != nil && !resourceSearchIndexMissing(metadataErr) && ctx.Err() == nil {
+				log.Printf("search index: 本轮历史资源标签更新未完成（%T），将在下轮重试", metadataErr)
+			}
+		} else if scanned == resourceSearchBackfillBatchSize || metadataScanned == resourceSearchBackfillBatchSize {
 			pause = 500 * time.Millisecond
 		}
 		timer := time.NewTimer(pause)

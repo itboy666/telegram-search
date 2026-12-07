@@ -105,7 +105,12 @@ const linkPlaceholder = computed(() =>
           v-model="model.tags"
           placeholder="多个标签用逗号分隔"
           maxlength="255"
-      /></el-form-item>
+        />
+        <div class="field-help">
+          Telegram 标题、简介中的
+          #标签会自动合并；标题同时提取搜索关键词，已有人工标签保留。
+        </div></el-form-item
+      >
       <div class="form-grid">
         <el-form-item v-if="readable('status')" label="发布状态"
           ><el-select v-model="model.status" :disabled="!writable('status')"

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,122 @@ func matchesCatalogKeywordGroups(keyword string, terms map[string]int) bool {
 		}
 	}
 	return true
+}
+
+func TestCatalogKeywordExplicitHashtags(t *testing.T) {
+	description := strings.Repeat("普通介绍内容。", 100) +
+		" #筷子监听 #TG监听 #关键词监听 #关键字监听工具 #关键字监听助手 #监听助手"
+	row := Row{
+		"title":       "香港 Cloud VPS 中文交流群",
+		"description": description,
+		"tags":        catalogMetadataTags("香港 Cloud VPS 中文交流群", description, ""),
+	}
+	terms := catalogResourceSearchTerms(row)
+	for _, query := range []string{"筷子监听", "TG监听", "关键词监听", "关键字监听工具", "关键字监听助手", "监听助手", "香港服务器"} {
+		if !matchesCatalogKeywordGroups(query, terms) {
+			t.Errorf("query %q must match title or explicit hashtags: groups=%v terms=%v", query, catalogQuerySearchGroups(query), terms)
+		}
+	}
+	if terms["筷子监听"] != 9 || terms["关键"] != 9 {
+		t.Fatalf("explicit hashtags should have tag weight: %v", terms)
+	}
+}
+
+func TestCatalogKeywordHashtagsBeyondStoredTagLimit(t *testing.T) {
+	description := strings.Repeat("普通介绍。", 120) + " #量子通信研究"
+	// No room remains in the SQL tags column, but the original metadata still
+	// provides the explicit label to the search index.
+	tags := catalogMetadataTags("", description, strings.Repeat("原", 255))
+	if strings.Contains(tags, "量子") {
+		t.Fatalf("test must exercise a hashtag omitted from the stored tags")
+	}
+	terms := catalogResourceSearchTerms(Row{
+		"title":       "开放研究频道",
+		"tags":        tags,
+		"description": description,
+	})
+	if !matchesCatalogKeywordGroups("量子通信", terms) {
+		t.Fatalf("hashtag omitted from tags must remain searchable: %v", terms)
+	}
+}
+
+func TestCatalogKeywordPrimaryTermsBeforePrefixes(t *testing.T) {
+	var title, description strings.Builder
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&title, "keywordlong%d ", i)
+	}
+	title.WriteString("VPS")
+	for i := 0; i < 50; i++ {
+		fmt.Fprintf(&description, "#tag%02d ", i)
+	}
+	description.WriteString("#" + strings.Repeat("超", 100))
+	terms := catalogResourceSearchTerms(Row{
+		"title":       title.String(),
+		"tags":        "人工分类",
+		"description": description.String(),
+	})
+	for _, query := range []string{"服务器", "tag00", "人工分类"} {
+		if !matchesCatalogKeywordGroups(query, terms) {
+			t.Fatalf("primary keyword %q lost to weak prefixes: %v", query, terms)
+		}
+	}
+	if len(terms) > catalogResourceTermLimit {
+		t.Fatalf("too many index terms: %d", len(terms))
+	}
+	for term := range terms {
+		if len(term) > catalogTermByteLimit {
+			t.Fatalf("oversized index term: %q", term)
+		}
+	}
+}
+
+func TestCatalogKeywordManyChineseHashtagsKeepSearchableBigrams(t *testing.T) {
+	var description strings.Builder
+	description.WriteString(strings.Repeat("普通介绍。", 120))
+	description.WriteString(" #量子通信研究")
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&description, " #%c理论研究", rune('一'+i))
+	}
+	terms := catalogResourceSearchTerms(Row{
+		"title":       "研究社区",
+		"description": description.String(),
+	})
+	if !matchesCatalogKeywordGroups("量子通信", terms) {
+		t.Fatalf("many Chinese labels must not crowd out all searchable bigrams: %v", terms)
+	}
+	if len(terms) > catalogResourceTermLimit {
+		t.Fatalf("too many index terms: %d", len(terms))
+	}
+}
+
+func TestCatalogKeywordPreservesOriginalTitleQuota(t *testing.T) {
+	var title, tags, description strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&title, "t%02d ", i)
+	}
+	for i := 0; i < 24; i++ {
+		fmt.Fprintf(&tags, "m%02d,", i)
+	}
+	for i := 0; i < 16; i++ {
+		fmt.Fprintf(&description, "u%02d ", i)
+	}
+	description.WriteString(strings.Repeat("普通介绍。", 120))
+	for i := 0; i < 24; i++ {
+		fmt.Fprintf(&description, " #h%02d", i)
+	}
+	terms := catalogResourceSearchTerms(Row{
+		"title":       strings.TrimSpace(title.String()),
+		"tags":        tags.String(),
+		"description": description.String(),
+	})
+	for _, query := range []string{"t00", "t39", "m23", "h00"} {
+		if !matchesCatalogKeywordGroups(query, terms) {
+			t.Errorf("important title/manual/explicit keyword %q missing: %v", query, terms)
+		}
+	}
+	if len(terms) > catalogResourceTermLimit {
+		t.Fatalf("too many index terms: %d", len(terms))
+	}
 }
 
 func TestCatalogKeywordMatching(t *testing.T) {

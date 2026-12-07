@@ -221,6 +221,7 @@ func (a *App) updateChannelPost(tx *sql.Tx, post, input Row, updateID, editDate 
 			input["type"] = current["type"]
 		}
 	}
+	input = catalogMerge(input, Row{"tags": current["tags"]})
 	data, err := catalogValidateResource(tx, input)
 	if err != nil {
 		return nil, err
@@ -233,16 +234,15 @@ func (a *App) updateChannelPost(tx *sql.Tx, post, input Row, updateID, editDate 
 		return tracking, catalogUpdate(tx, "bot_channel_posts", integer(post["id"]), tracking)
 	}
 	digest := botChannelContentHash(data)
-	if digest != str(post["content_hash"]) {
+	if digest != str(post["content_hash"]) || str(data["tags"]) != str(current["tags"]) {
 		changes := Row{}
-		for _, field := range []string{"title", "description", "type", "url", "url_hash", "updated_at"} {
+		for _, field := range []string{"title", "description", "type", "url", "url_hash", "tags", "updated_at"} {
 			changes[field] = data[field]
 		}
 		if err = catalogUpdate(tx, "resources", resourceID, changes); err != nil {
 			return nil, err
 		}
-		// Use the full current row for terms so manually configured tags still
-		// contribute to search; only Telegram-owned content fields are changed.
+		// Preserve manual labels while enriching metadata from Telegram.
 		if err = updateResourceSearchTerms(tx, resourceID, catalogMerge(current, changes), true); err != nil {
 			return nil, err
 		}

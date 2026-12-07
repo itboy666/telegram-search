@@ -186,62 +186,104 @@ func catalogKeywordTruncate(text string, maxRunes int) string {
 
 func catalogResourceSearchTerms(row Row) map[string]int {
 	terms := make(map[string]int)
-	for _, field := range []struct {
-		name                          string
-		weight, maxRunes, maxNewTerms int
+	title := catalogKeywordTruncate(str(row["title"]), 180)
+	description := catalogKeywordTruncate(str(row["description"]), 5000)
+	type keywordField struct {
+		text          []rune
+		tokens        []catalogKeywordToken
+		weight, quota int
+	}
+	fields := make([]keywordField, 0, 4)
+	for _, source := range []struct {
+		text          string
+		weight, quota int
 	}{
-		{"title", 8, 180, 48},
-		{"tags", 9, 255, 24},
-		// Long descriptions may contain unrelated boilerplate. Index at most
-		// the first 500 runes and reserve at most 24 new keys for that field.
-		{"description", 2, 500, 24},
+		{title, 8, 48},
+		{catalogKeywordTruncate(str(row["tags"]), 255), 9, 24},
+		// Explicit hashtags remain searchable even beyond the description's
+		// 500-rune prose window or after the 255-character tags column is full.
+		{strings.Join(catalogMetadataHashtags(title, description), " "), 9, 16},
+		{catalogKeywordTruncate(description, 500), 2, 8},
 	} {
-		text := catalogKeywordRunes(catalogKeywordTruncate(str(row[field.name]), field.maxRunes))
-		tokens := catalogKeywordTokens(text)
-		end := min(len(terms)+field.maxNewTerms, catalogResourceTermLimit)
-		set := func(term string, weight int) {
-			if len(term) > catalogTermByteLimit {
-				return
-			}
-			if old, found := terms[term]; found || len(terms) < end {
-				terms[term] = max(old, weight)
-			}
+		text := catalogKeywordRunes(source.text)
+		fields = append(fields, keywordField{text, catalogKeywordTokens(text), source.weight, source.quota})
+	}
+	set := func(term string, weight, end int) {
+		if term == "" || len(term) > catalogTermByteLimit {
+			return
 		}
-		// Prioritize literal words and meaningful aliases before weaker prefixes.
-		for _, token := range tokens {
-			set(string(token.text), field.weight)
+		if old, found := terms[term]; found || len(terms) < end {
+			terms[term] = max(old, weight)
+		}
+	}
+	essential := func(field keywordField, end int) {
+		// Known concepts retain their exact spelling and semantic expansion.
+		// Do not let a long prose token crowd these out.
+		for _, token := range field.tokens {
 			if token.key != "" {
-				set("~"+token.key, max(field.weight-2, 1))
+				set(string(token.text), field.weight, end)
+				set("~"+token.key, max(field.weight-2, 1), end)
 			}
 			for _, broader := range token.broader {
-				set("~"+broader, max(field.weight-4, 1))
+				set("~"+broader, max(field.weight-4, 1), end)
 			}
 		}
-		for i := 1; i < len(text); i++ {
-			if unicode.Is(unicode.Han, text[i-1]) && unicode.Is(unicode.Han, text[i]) {
-				set(string(text[i-1:i+1]), field.weight)
+		for _, token := range field.tokens {
+			if !unicode.Is(unicode.Han, token.text[0]) || len(token.text) == 1 {
+				set(string(token.text), field.weight, end)
 			}
 		}
-		for _, token := range tokens {
+		// Chinese queries are matched as bigrams, so indexing only the full
+		// hashtag would not make queries such as "关键词监听" searchable. Keep
+		// each word together with its bigrams instead of spending the entire
+		// quota on exact, unsearchable Chinese labels.
+		for _, token := range field.tokens {
+			if unicode.Is(unicode.Han, token.text[0]) {
+				set(string(token.text), field.weight, end)
+				for i := 1; i < len(token.text); i++ {
+					if unicode.Is(unicode.Han, token.text[i-1]) && unicode.Is(unicode.Han, token.text[i]) {
+						set(string(token.text[i-1:i+1]), field.weight, end)
+					}
+				}
+			}
+		}
+		// Also preserve substring matches across adjacent concept boundaries.
+		for i := 1; i < len(field.text); i++ {
+			if unicode.Is(unicode.Han, field.text[i-1]) && unicode.Is(unicode.Han, field.text[i]) {
+				set(string(field.text[i-1:i+1]), field.weight, end)
+			}
+		}
+	}
+	// Reserve primary terms for each source before spending the finite index
+	// budget on prefixes. Duplicate terms do not consume a source's quota.
+	for _, field := range fields {
+		essential(field, min(len(terms)+field.quota, catalogResourceTermLimit))
+	}
+	// Unused quotas are shared, still preferring primary terms over expansions.
+	for _, field := range fields {
+		essential(field, catalogResourceTermLimit)
+	}
+	for _, field := range fields {
+		for _, token := range field.tokens {
 			for _, part := range strings.Fields(string(token.text)) {
 				word := []rune(part)
 				prefixStart := catalogKeywordPrefixStart(word)
 				if prefixStart <= catalogPrefixLimit {
 					if len(word) >= 2 && !catalogStopword(part) {
-						set(part, max(field.weight-2, 1))
+						set(part, max(field.weight-2, 1), catalogResourceTermLimit)
 					}
 					for n := prefixStart; n <= min(catalogPrefixLimit, len(word)-1); n++ {
-						set("^"+string(word[:n]), max(field.weight-3, 1))
+						set("^"+string(word[:n]), max(field.weight-3, 1), catalogResourceTermLimit)
 					}
 				}
 			}
 		}
 		// Preserve one-character Chinese qualifiers in a longer phrase, such
 		// as 看 in 在线看视频. Give them less weight than literal words.
-		for _, token := range tokens {
+		for _, token := range field.tokens {
 			if token.key == "" && len(token.text) > 1 && unicode.Is(unicode.Han, token.text[0]) {
 				for _, c := range token.text {
-					set(string(c), max(field.weight-4, 1))
+					set(string(c), max(field.weight-4, 1), catalogResourceTermLimit)
 				}
 			}
 		}

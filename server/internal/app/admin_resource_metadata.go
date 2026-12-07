@@ -23,13 +23,13 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 		return nil, catalogErr(403, "刷新资料需要资源查看、编辑和链接查看权限。")
 	}
 	var allowed []string
-	for _, field := range []string{"title", "description", "members", "type"} {
+	for _, field := range []string{"title", "description", "members", "type", "tags"} {
 		if catalogReadable(access, "resources", field) && catalogWritable(access, "resources", field) {
 			allowed = append(allowed, field)
 		}
 	}
 	if len(allowed) == 0 {
-		return nil, catalogErr(403, "需要至少一项标题、简介、成员数或资源类型的编辑权限。")
+		return nil, catalogErr(403, "需要至少一项标题、简介、成员数、资源类型或关键词标签的编辑权限。")
 	}
 	snapshot, err := catalogRecord(a.DB, "resources", id, false)
 	if err != nil {
@@ -57,7 +57,7 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 		if err != nil {
 			return nil, err
 		}
-		for _, field := range []string{"url", "url_hash", "type", "title", "description", "members", "updated_at"} {
+		for _, field := range []string{"url", "url_hash", "type", "title", "description", "members", "tags", "updated_at"} {
 			if str(current[field]) != str(snapshot[field]) {
 				return nil, catalogErr(409, "资源在抓取期间已更新，请刷新列表后重试。")
 			}
@@ -81,6 +81,13 @@ func (a *App) refreshResourceMetadata(ctx context.Context, id int64, admin *Iden
 				if str(current["type"]) == "other" && telegramDetectedType(kind) {
 					changes[field] = kind
 				}
+			}
+		}
+		if catalogReadable(access, "resources", "tags") && catalogWritable(access, "resources", "tags") {
+			merged := catalogMerge(current, changes)
+			tags := catalogMetadataTags(str(merged["title"]), str(merged["description"]), str(current["tags"]))
+			if tags != str(current["tags"]) {
+				changes["tags"] = tags
 			}
 		}
 		if len(changes) == 0 {

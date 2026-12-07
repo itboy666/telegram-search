@@ -513,6 +513,9 @@ func catalogValidateResource(db Queryer, input Row) (Row, error) {
 	if err != nil {
 		return nil, err
 	}
+	if kind != "website" {
+		tags = catalogMetadataTags(title, description, tags)
+	}
 	status := str(input["status"])
 	if status == "" {
 		status = "published"

@@ -57,4 +57,6 @@ curl -fsS https://idcso.iid.hk/healthz
 
 包含 `018_channel_ingestion` 的版本同样应在重启前完成迁移，再显式启用需要自动收录的频道，详见[频道自动收录](channel-ingestion.md)。未配置的频道不会自动入库。
 
+包含 `019_resource_metadata_tags` 的版本新增历史资源标签补全检查点。先执行迁移再重启，Web 服务会按每批 200 条自动追加 Telegram 标题、简介中的 `#标签`，并重建搜索词项；无需重新采集、手动修改资源或重发频道帖子。重复迁移保留进度，历史审核状态与完整内容不变。自动提取采用追加合并方式，旧标签不会因简介变化被自动删除；需要删除时在资源标签中人工调整。检查进度可比较 `ts_resource_search_state` 中 `id=2` 的 `last_resource_id` 与 `ts_resources` 的最大 ID。
+
 服务器配置和密钥集中保存在项目目录的 `.env`、`.bot-token.key`、`.commerce.key`，随数据库一并独立备份。
