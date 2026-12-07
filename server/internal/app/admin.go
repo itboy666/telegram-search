@@ -241,11 +241,16 @@ func (a *App) registerAdminCatalog() {
 			result := Row{}
 			for _, k := range keys {
 				v := body[k]
-				max := 500
-				if k == "site_name" {
+				max, value := 500, any(str(v))
+				switch k {
+				case "site_name":
 					max = 80
+				case "seo_title":
+					max, value = 120, v
+				case "seo_description", "seo_keywords":
+					max, value = 300, v
 				}
-				text, err := catalogText(str(v), max, k == "site_name")
+				text, err := catalogText(value, max, k == "site_name")
 				if err != nil {
 					return nil, err
 				}

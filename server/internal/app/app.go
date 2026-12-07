@@ -369,5 +369,5 @@ func (a *App) static(w http.ResponseWriter, r *http.Request) {
 		http.FileServer(http.Dir(filepath.Join(a.Root, "public"))).ServeHTTP(w, r)
 		return
 	}
-	http.ServeFile(w, r, filepath.Join(a.Root, "public/build/index.html"))
+	a.serveSiteShell(w, r, filepath.Join(a.Root, "public/build/index.html"))
 }

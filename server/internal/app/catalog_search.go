@@ -184,7 +184,12 @@ func (a *App) RegisterCatalog() {
 			catalogReply(w, nil, err)
 			return
 		}
-		JSON(w, Row{"site_name": s["site_name"], "site_description": s["site_description"], "submissions_enabled": s["submissions_enabled"], "bot_username": bot["username"], "telegram": bot, "types": ResourceTypes, "resource_count": count["total"]})
+		JSON(w, Row{
+			"site_name": s["site_name"], "site_description": s["site_description"],
+			"seo_title": s["seo_title"], "seo_description": s["seo_description"], "seo_keywords": s["seo_keywords"],
+			"submissions_enabled": s["submissions_enabled"], "bot_username": bot["username"],
+			"telegram": bot, "types": ResourceTypes, "resource_count": count["total"],
+		})
 	})
 	a.Handle("GET /api/public/categories", "", "", false, func(w http.ResponseWriter, r *http.Request, _ *Identity) {
 		rows, err := query(a.DB, "SELECT * FROM ts_categories ORDER BY sort_order,id")

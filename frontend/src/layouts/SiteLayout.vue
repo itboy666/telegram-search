@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import Brand from "../components/Brand.vue";
 import IosIcon from "../components/IosIcon.vue";
 import ThemeSwitcher from "../components/ThemeSwitcher.vue";
 import { api } from "../lib/api";
-const name = ref("星索");
+import {
+  applyPublicSiteSEO,
+  readSiteName,
+  updatePageTitle,
+  type PublicSiteSEO,
+} from "../lib/siteSeo";
+const name = ref(readSiteName());
 const mobileMenu = ref(false);
 const route = useRoute();
+let mounted = true;
 const navigation = [
   { to: "/", label: "发现资源", icon: "search" },
   { to: "/user/collections", label: "我的收藏", icon: "star" },
@@ -21,8 +28,14 @@ watch(
 );
 onMounted(async () => {
   try {
-    name.value = (await api("/api/public/config")).site_name;
+    const config = await api<PublicSiteSEO>("/api/public/config");
+    if (!mounted || route.matched[0]?.path !== "/") return;
+    name.value = applyPublicSiteSEO(config);
+    updatePageTitle(route.path, String(route.meta.title || "发现"));
   } catch {}
+});
+onBeforeUnmount(() => {
+  mounted = false;
 });
 </script>
 <template>

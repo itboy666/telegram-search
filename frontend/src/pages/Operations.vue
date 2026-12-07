@@ -42,6 +42,9 @@ const detailTitle = computed(
 const can = (action: string) => auth.can(`${kind.value}.${action}`);
 const read = (field: string) => auth.readField(kind.value, field);
 const write = (field: string) => auth.writeField(kind.value, field);
+const showSEOSettings = computed(() =>
+  ["seo_title", "seo_description", "seo_keywords"].some(read),
+);
 const descriptions: Record<string, string> = {
   submissions: "认真对待每一份分享，让值得发现的内容留下来。",
   categories: "用清晰的分类，为内容建立有序的导航。",
@@ -105,6 +108,9 @@ const { data, loading, error, load } = useLoad<any>(null, () =>
 const settings = reactive<Record<string, string>>({
     site_name: "",
     site_description: "",
+    seo_title: "",
+    seo_description: "",
+    seo_keywords: "",
     submissions_enabled: "0",
     submissions_auto_approve: "0",
     public_api_enabled: "0",
@@ -974,6 +980,51 @@ Authorization: Bearer YOUR_API_KEY</pre>
                 type="textarea"
                 :rows="2" /></el-form-item
           ></el-form>
+        </section>
+        <section v-if="showSEOSettings" class="panel">
+          <div class="panel-heading">
+            <div>
+              <h2>SEO 设置（TDK）</h2>
+              <p>设置首页的标签页标题和页面元信息</p>
+            </div>
+          </div>
+          <el-form label-position="top" @submit.prevent>
+            <el-form-item v-if="read('seo_title')" label="SEO 标题（Title）">
+              <el-input
+                v-model="settings.seo_title"
+                :disabled="!can('update') || !write('seo_title')"
+                :maxlength="120"
+                show-word-limit
+                placeholder="留空时使用网站名称"
+              />
+            </el-form-item>
+            <el-form-item
+              v-if="read('seo_description')"
+              label="SEO 描述（Description）"
+            >
+              <el-input
+                v-model="settings.seo_description"
+                :disabled="!can('update') || !write('seo_description')"
+                type="textarea"
+                :rows="3"
+                :maxlength="300"
+                show-word-limit
+                placeholder="留空时使用网站描述"
+              />
+            </el-form-item>
+            <el-form-item
+              v-if="read('seo_keywords')"
+              label="SEO 关键词（Keywords）"
+            >
+              <el-input
+                v-model="settings.seo_keywords"
+                :disabled="!can('update') || !write('seo_keywords')"
+                :maxlength="300"
+                show-word-limit
+                placeholder="多个关键词用逗号分隔"
+              />
+            </el-form-item>
+          </el-form>
         </section>
         <section class="panel">
           <div class="panel-heading"><h2>访问与收录</h2></div>

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { nextTick } from "vue";
 import { useAuth } from "./lib/auth";
+import { updatePageTitle } from "./lib/siteSeo";
 import {
   adminNavigation,
   filterAdminNavigation,
@@ -178,8 +179,9 @@ router.beforeEach(async (to) => {
     return "/admin/no-access";
   }
 });
-router.afterEach(async (to) => {
-  document.title = `${to.meta.title || "发现"} · 星索`;
+router.afterEach(async (to, _, failure) => {
+  if (failure) return;
+  updatePageTitle(to.path, String(to.meta.title || "发现"));
   await nextTick();
   document.querySelector<HTMLElement>("#main")?.focus({ preventScroll: true });
 });

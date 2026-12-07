@@ -227,8 +227,18 @@ func (a *App) catalogTransaction(fn func(*sql.Tx) (Row, error)) (Row, error) {
 const settingSubmissionsAutoApprove = "submissions_auto_approve"
 
 func (a *App) Settings() Row {
-	out := Row{"site_name": "星索", "site_description": "发现值得收藏的 Telegram 资源", "public_api_enabled": "0", "submissions_enabled": "1", settingSubmissionsAutoApprove: "0"}
-	rows, err := query(a.DB, "SELECT name,value FROM ts_settings WHERE name IN ('site_name','site_description','public_api_enabled','submissions_enabled',?)", settingSubmissionsAutoApprove)
+	out := Row{
+		"site_name":                   "星索",
+		"site_description":            "发现值得收藏的 Telegram 资源",
+		"seo_title":                   "",
+		"seo_description":             "",
+		"seo_keywords":                "",
+		"public_api_enabled":          "0",
+		"submissions_enabled":         "1",
+		settingSubmissionsAutoApprove: "0",
+	}
+	rows, err := query(a.DB, `SELECT name,value FROM ts_settings
+		WHERE name IN ('site_name','site_description','seo_title','seo_description','seo_keywords','public_api_enabled','submissions_enabled',?)`, settingSubmissionsAutoApprove)
 	if err == nil {
 		for _, r := range rows {
 			out[str(r["name"])] = r["value"]
