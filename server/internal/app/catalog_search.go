@@ -20,6 +20,15 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		return nil, catalogErr(422, "搜索关键词最多 120 字。")
 	}
 	admin := access != nil
+	botSearch := !admin && (source == "bot" || source == "bot-page")
+	if botSearch {
+		if !botSearchFilterAllowed(str(input["type"])) {
+			return nil, catalogErr(422, "该分类已移除，请重新搜索。")
+		}
+		// Keep Bot snapshots distinct from website/API snapshots and old
+		// all-types Bot snapshots, which could include ordinary websites.
+		input = botScopedSearchInput(input)
+	}
 	maxPage := int64(100)
 	if admin {
 		maxPage = 10000000
@@ -54,6 +63,9 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		}
 	} else {
 		where = append(where, "r.status='published'")
+		if botSearch {
+			where = append(where, "r.type<>'website'")
+		}
 	}
 	kind := str(input["type"])
 	if admin && (kind == botSearchCommunities || kind == botSearchPosts) {
@@ -72,7 +84,7 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		where = append(where, "r.url REGEXP ?")
 		args = append(args, postURL)
 	case "":
-		// Website, API and bot searches share the default all-types view.
+		// Website and API retain the full catalog; Bot excludes websites.
 	default:
 		where = append(where, "r.type=?")
 		args = append(args, kind)

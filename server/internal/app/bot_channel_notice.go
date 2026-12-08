@@ -271,7 +271,7 @@ func (a *App) claimChannelNotice(ctx context.Context, botID, id int64) (Row, err
 	if err != nil {
 		return nil, err
 	}
-	channel, err := one(tx, "SELECT enabled,next_action_at FROM ts_bot_channels WHERE bot_id=? AND chat_id=? FOR UPDATE", botID, chatID)
+	channel, err := one(tx, "SELECT enabled,ingestion_ready,next_action_at FROM ts_bot_channels WHERE bot_id=? AND chat_id=? FOR UPDATE", botID, chatID)
 	if err != nil || channel == nil {
 		return nil, err
 	}
@@ -308,6 +308,9 @@ func (a *App) claimChannelNotice(ctx context.Context, botID, id int64) (Row, err
 		}
 		if !boolean(channel["enabled"]) {
 			return terminate("skipped", "频道自动收录已停用，取消未发送提示。")
+		}
+		if !boolean(channel["ingestion_ready"]) {
+			return terminate("skipped", "频道管理权限不足，取消未发送提示。")
 		}
 		var status string
 		err = tx.QueryRowContext(ctx, "SELECT status FROM ts_resources WHERE id=?", row["resource_id"]).Scan(&status)
@@ -346,16 +349,20 @@ func (a *App) deliverChannelNotice(ctx context.Context, row Row) error {
 	// A flood wait can arrive after this batch was claimed. Check the persisted
 	// channel gate and lease again before starting a not-yet-issued request.
 	var channelGate, currentLease int64
+	var channelEnabled, channelReady bool
 	var currentState string
-	if err := a.DB.QueryRowContext(ctx, `SELECT c.next_action_at,p.lease_until,p.notice_state
+	if err := a.DB.QueryRowContext(ctx, `SELECT c.next_action_at,p.lease_until,p.notice_state,c.enabled,c.ingestion_ready
 		FROM ts_bot_channel_posts p JOIN ts_bot_channels c ON c.bot_id=p.bot_id AND c.chat_id=p.chat_id
 		WHERE p.id=? AND p.bot_id=? AND p.chat_id=? AND p.message_id=?`,
-		row["id"], row["bot_id"], row["chat_id"], row["message_id"]).Scan(&channelGate, &currentLease, &currentState); err != nil {
+		row["id"], row["bot_id"], row["chat_id"], row["message_id"]).Scan(&channelGate, &currentLease, &currentState, &channelEnabled, &channelReady); err != nil {
 		return errors.Join(err, a.releaseUnsentChannelNotice(ctx, row, time.Now().UnixMilli()+1000))
 	}
 	at := time.Now().UnixMilli()
 	if currentLease != integer(row["lease_until"]) || currentState != str(row["notice_state"]) {
 		return errChannelNoticeLeaseLost
+	}
+	if currentState == "sending" && (!channelEnabled || !channelReady) {
+		return a.saveChannelNoticeResult(ctx, row, Row{"notice_state": "skipped", "last_error": "频道已停用或管理权限不足，取消未发送提示。", "lease_until": 0, "next_attempt_at": 0, "updated_at": now()})
 	}
 	if currentLease-at < 4000 {
 		// Leave room for the three-second network timeout. This worker knows it

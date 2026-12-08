@@ -52,11 +52,11 @@ func groupAdminMissingRights(chat, member Row) []string {
 }
 
 func groupRightsMessage(missing string) string {
-	text := "群搜索暂未开启。请群主或管理员将机器人设为管理员，并开启全部适用的群管理权限。"
+	text := "群搜索暂未开启。请群主或管理员将机器人设为管理员，并开启全部适用的群管理权限，包括移除或限制成员、删除消息、修改群资料等。"
 	if missing != "" {
 		text += "\n缺少权限：" + missing
 	}
-	return text + "\n授权后请在群内重新检查权限。"
+	return text + "\n机器人以管理员身份发送消息、编辑自身消息；群组没有单独的“编辑他人消息”权限。\n授权后请在群内重新检查权限。"
 }
 
 func (a *App) saveGroupSearchPermissions(botID int64, chat, member Row) ([]string, error) {

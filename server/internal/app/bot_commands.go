@@ -83,7 +83,7 @@ func (a *App) syncBotCommands(ctx context.Context) error {
 			return fmt.Errorf("同步命令菜单 %s（%s）未获确认", menu.Scope, menu.LanguageCode)
 		}
 	}
-	return nil
+	return a.syncBotAdministratorRights(ctx)
 }
 
 const botAddHelp = "提交 Telegram 资源\n\n发送要收录的公开链接或私人邀请链接，系统会自动读取标题并识别类型。私人邀请仅供管理员审核，请只提交你有权分享的邀请。"

@@ -249,6 +249,16 @@ func (a *App) RunBot(ctx context.Context) error {
 		stopChannels()
 		<-channelDone
 	}()
+	maintenanceCtx, stopMaintenance := context.WithCancel(ctx)
+	maintenanceDone := make(chan struct{})
+	go func() {
+		defer close(maintenanceDone)
+		a.RunChatMetadataMaintenance(maintenanceCtx)
+	}()
+	defer func() {
+		stopMaintenance()
+		<-maintenanceDone
+	}()
 	version, blocked := "", ""
 	commandsSynced := false
 	var commandsRetryAt time.Time
@@ -318,7 +328,7 @@ func (a *App) RunBot(ctx context.Context) error {
 				}
 				commandsRetryAt = time.Now().Add(delay)
 				a.setWorkerState("bot", Row{"commands_state": "retrying", "commands_error": err.Error(), "commands_retry_at": commandsRetryAt.In(location).Format("2006-01-02 15:04:05")})
-				log.Print("Bot command menus could not be synchronized; retry scheduled")
+				log.Print("Bot command menus or administrator permission suggestions could not be synchronized; retry scheduled")
 			} else {
 				commandsSynced = true
 				a.setWorkerState("bot", Row{"commands_state": "synced", "commands_error": nil, "commands_synced_at": now(), "commands_retry_at": nil})

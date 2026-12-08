@@ -16,8 +16,8 @@ func channelFixtureApp(t *testing.T) *App {
 	t.Helper()
 	a := newCatalogKeywordSearchFixture(t)
 	if _, err := a.DB.Exec(`INSERT INTO ts_bot_channels
-		(bot_id,chat_id,username,title,enabled,created_at,updated_at)
-		VALUES(?,?,?,'频道夹具',1,?,?)`, channelFixtureBotID, channelFixtureChatID, "channel_fixture", now(), now()); err != nil {
+		(bot_id,chat_id,username,title,enabled,status,ingestion_ready,rights_checked_at,created_at,updated_at)
+		VALUES(?,?,?,'频道夹具',1,'administrator',1,?,?,?)`, channelFixtureBotID, channelFixtureChatID, "channel_fixture", time.Now().Unix(), now(), now()); err != nil {
 		t.Fatal(err)
 	}
 	a.TelegramCall = func(context.Context, string, Row) (Row, error) {
@@ -81,6 +81,8 @@ func TestChannelIngestionMySQL(t *testing.T) {
 			channelFixtureMessage(6, Row{"text": "该帖子已收录，消息将在1秒后自动删除！"}),
 			channelFixtureMessage(7, Row{"from": Row{"id": channelFixtureBotID}}),
 			channelFixtureMessage(8, Row{"via_bot": Row{"id": channelFixtureBotID}}),
+			channelFixtureMessage(10, Row{"text": channelRightsReadyNotice + "\n频道自动收录已开启，新帖子将自动收录。"}),
+			channelFixtureMessage(11, Row{"text": channelRightsMessage("编辑消息")}),
 		} {
 			update(message, false)
 		}
@@ -258,12 +260,16 @@ func TestChannelConfigureMySQL(t *testing.T) {
 		t.Fatal("bot without posting permission was enabled")
 	}
 	member["can_post_messages"] = true
+	if _, err := a.ConfigureChannelIngestion(ctx, "@channel_fixture", true); err == nil || !strings.Contains(err.Error(), "编辑消息") {
+		t.Fatal("bot without editing permission was enabled", err)
+	}
+	member["can_edit_messages"] = true
 	result, err := a.ConfigureChannelIngestion(ctx, "https://t.me/Channel_Fixture", true)
 	if err != nil || integer(result["chat_id"]) != channelFixtureChatID || !boolean(result["enabled"]) {
 		t.Fatal("authorized channel was not enabled", result, err)
 	}
 	row, err := one(a.DB, "SELECT * FROM ts_bot_channels WHERE bot_id=? AND chat_id=?", channelFixtureBotID, channelFixtureChatID)
-	if err != nil || str(row["username"]) != "channel_fixture" || !boolean(row["enabled"]) {
+	if err != nil || str(row["username"]) != "channel_fixture" || !boolean(row["enabled"]) || !boolean(row["ingestion_ready"]) {
 		t.Fatal("channel identity was not persisted", row, err)
 	}
 	chat = Row{"id": channelFixtureChatID, "type": "channel", "title": "私人频道"}

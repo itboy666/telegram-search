@@ -73,7 +73,11 @@ func searchQueryHash(input Row, size int64) string {
 	if days != 3 && days != 7 && days != 30 {
 		days = 0
 	}
-	return hash(encode(Row{"q": strings.TrimSpace(str(input["q"])), "type": str(input["type"]), "category_id": integer(input["category_id"]), "featured": boolean(input["featured"]), "days": days, "page_size": size}))
+	identity := Row{"q": strings.TrimSpace(str(input["q"])), "type": str(input["type"]), "category_id": integer(input["category_id"]), "featured": boolean(input["featured"]), "days": days, "page_size": size}
+	if str(input["_bot_scope"]) == botTelegramSearchScope {
+		identity["scope"] = botTelegramSearchScope
+	}
+	return hash(encode(identity))
 }
 
 func snapshotIDs(snapshot Row) ([]int64, error) {

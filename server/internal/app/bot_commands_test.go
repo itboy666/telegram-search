@@ -84,7 +84,7 @@ func TestBotCommandSynchronizationPayloadAndRecovery(t *testing.T) {
 	fail := true
 	calls := []Row{}
 	a.TelegramCall = func(_ context.Context, method string, params Row) (Row, error) {
-		if method != "setMyCommands" {
+		if method != "setMyCommands" && method != "setMyDefaultAdministratorRights" {
 			t.Fatal("unexpected Telegram mutation", method)
 		}
 		calls = append(calls, decode(encode(params)))
@@ -103,8 +103,8 @@ func TestBotCommandSynchronizationPayloadAndRecovery(t *testing.T) {
 	if err := a.syncBotCommands(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 8 {
-		t.Fatal("retry must converge all global and Chinese-language scopes")
+	if len(calls) != 10 {
+		t.Fatal("retry must converge all command scopes and both administrator permission suggestions")
 	}
 	for i, menu := range botCommandMenus() {
 		commands := rowsOf(calls[i]["commands"])
@@ -113,9 +113,43 @@ func TestBotCommandSynchronizationPayloadAndRecovery(t *testing.T) {
 			t.Fatal("invalid scope registration payload", calls[i])
 		}
 	}
+	for i, params := range calls[8:] {
+		if boolean(params["for_channels"]) != (i == 1) || encode(params["rights"]) != encode(botDefaultAdministratorRights(i == 1)) {
+			t.Fatal("invalid default administrator permission payload", params)
+		}
+	}
 	a.TelegramCall = func(context.Context, string, Row) (Row, error) { return Row{"ok": false}, nil }
 	if err := a.syncBotCommands(context.Background()); err == nil {
 		t.Fatal("unconfirmed registration was accepted")
+	}
+}
+
+func TestBotCommandSynchronizationRetriesAdministratorRights(t *testing.T) {
+	a := &App{}
+	failure := &TelegramError{Code: 429, RetryAfter: 53, Description: "fixture permission rate limit"}
+	fail := true
+	commands, rights := 0, 0
+	a.TelegramCall = func(_ context.Context, method string, params Row) (Row, error) {
+		switch method {
+		case "setMyCommands":
+			commands++
+		case "setMyDefaultAdministratorRights":
+			rights++
+			if fail && boolean(params["for_channels"]) {
+				return nil, failure
+			}
+		default:
+			t.Fatal("unexpected API call", method)
+		}
+		return Row{"ok": true}, nil
+	}
+	err := a.syncBotCommands(context.Background())
+	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "频道") || commands != 8 || rights != 2 {
+		t.Fatal("default permissions failure must reach the startup/token-change retry mechanism", err, commands, rights)
+	}
+	fail, commands, rights = false, 0, 0
+	if err = a.syncBotCommands(context.Background()); err != nil || commands != 8 || rights != 2 {
+		t.Fatal("retry did not converge menus and administrator permission suggestions", err, commands, rights)
 	}
 }
 

@@ -14,9 +14,15 @@ import (
 func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 	botID := integer(bot["id"])
 	if post, ok := u["channel_post"]; ok {
+		if handled, err := a.channelUpdateCommand(ctx, object(post), bot, false); handled || err != nil {
+			return err
+		}
 		return a.handleChannelPost(ctx, object(post), botID, integer(u["update_id"]), false)
 	}
 	if post, ok := u["edited_channel_post"]; ok {
+		if handled, err := a.channelUpdateCommand(ctx, object(post), bot, true); handled || err != nil {
+			return err
+		}
 		return a.handleChannelPost(ctx, object(post), botID, integer(u["update_id"]), true)
 	}
 	if event, ok := u["my_chat_member"]; ok {
@@ -68,6 +74,13 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		if command == "submit" {
 			command = "add"
 		}
+	}
+	if command == "update" {
+		if u["edited_message"] != nil || !validSender || otherBot ||
+			m["forward_origin"] != nil || m["forward_date"] != nil || m["via_bot"] != nil {
+			return nil
+		}
+		return a.botChatUpdate(ctx, m, botID, arg)
 	}
 	if u["edited_message"] == nil && validSender && !otherBot && chatID < 0 && botGroupAdminCommand(command) {
 		// Configuration can be reached by a recorded inviter before admission
@@ -214,8 +227,11 @@ const (
 
 func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error {
 	keyword = strings.TrimSpace(keyword)
-	// An empty type searches all resource types, including Telegram posts.
+	// An empty type searches Telegram resources, including posts.
 	// Explicit filters keep their own result snapshots for pagination.
+	if !botSearchFilterAllowed(typ) {
+		return catalogErr(422, "该分类已移除，请重新搜索。")
+	}
 	c, e := a.botCredentials()
 	if e != nil {
 		return e
@@ -375,8 +391,7 @@ func (a *App) renderSearch(s, result Row) Row {
 	}
 	buttons := [][]Row{
 		{typeButton(""), typeButton("group"), typeButton("channel"), typeButton(botSearchPosts)},
-		{typeButton("video"), typeButton("article"), typeButton("audio"), typeButton("file")},
-		{typeButton("bot"), typeButton("website")},
+		{typeButton("video"), typeButton("audio"), typeButton("file"), typeButton("bot")},
 	}
 	nav := []Row{}
 	page := integer(s["page"])
@@ -459,6 +474,9 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 	if integer(s["chat_id"]) != integer(object(m["chat"])["id"]) || integer(s["message_id"]) != integer(m["message_id"]) {
 		return a.answerCallback(ctx, cb, "这个按钮不属于当前消息。", true)
 	}
+	if !botSearchFilterAllowed(str(s["type"])) || p[3] == "twebsite" || p[3] == "tarticle" {
+		return a.answerCallback(ctx, cb, "该分类已移除，请重新发送关键词搜索。", true)
+	}
 	if integer(s["chat_id"]) < 0 {
 		if e := a.requireGroupSearchPermissions(ctx, botID, object(m["chat"])); e != nil {
 			// The update dispatcher displays authorization errors as callback alerts.
@@ -508,7 +526,7 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 		if t == "shop" || t == "other" {
 			t = "" // An old button for a removed filter now opens All.
 		}
-		if t != "" && t != botSearchCommunities && t != botSearchPosts && ResourceTypes[t] == nil {
+		if !botSearchFilterAllowed(t) {
 			return a.answerCallback(ctx, cb, "分类无效。", true)
 		}
 		next["type"] = t

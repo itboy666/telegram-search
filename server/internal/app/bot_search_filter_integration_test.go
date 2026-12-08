@@ -122,7 +122,9 @@ func seedBotSearchFilterResources(t *testing.T, f *botGroupFixture) (all, commun
 			t.Fatal(err)
 		}
 		f.resourceIDs = append(f.resourceIDs, id)
-		all[id] = true
+		if kind != "website" {
+			all[id] = true
+		}
 	}
 	return all, communities, posts
 }
@@ -133,7 +135,7 @@ func assertBotSearchFilterSnapshot(t *testing.T, f *botGroupFixture, session Row
 		t.Fatalf("session filter = %q; want %q", str(session["type"]), kind)
 	}
 	size := integer(session["page_size"])
-	snapshot, err := f.a.readSearchSnapshot(str(session["search_token"]), searchQueryHash(Row{"q": f.keyword, "type": kind}, size))
+	snapshot, err := f.a.readSearchSnapshot(str(session["search_token"]), searchQueryHash(botScopedSearchInput(Row{"q": f.keyword, "type": kind}), size))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +163,7 @@ func assertBotSearchFilterKeyboard(t *testing.T, payload Row, selected, chatType
 	keyboard := array(object(payload["reply_markup"])["inline_keyboard"])
 	want := [][]struct{ kind, label string }{
 		{{"", "全部"}, {"group", "群组"}, {"channel", "频道"}, {botSearchPosts, "帖子"}},
-		{{"video", "视频"}, {"article", "图文"}, {"audio", "音乐"}, {"file", "文件"}},
-		{{"bot", "机器人"}, {"website", "网站"}},
+		{{"video", "视频"}, {"audio", "音乐"}, {"file", "文件"}, {"bot", "机器人"}},
 	}
 	if len(keyboard) < len(want) {
 		t.Fatalf("expected all %d filter rows without expanding, got %d rows", len(want), len(keyboard))
@@ -177,7 +178,7 @@ func assertBotSearchFilterKeyboard(t *testing.T, payload Row, selected, chatType
 			if str(button["text"]) != filter.label ||
 				!strings.HasSuffix(str(button["callback_data"]), ":t"+filter.kind) ||
 				(str(button["style"]) == "primary") != (selected == filter.kind) ||
-				(filter.kind != "website" && str(button["icon_custom_emoji_id"]) == "") {
+				str(button["icon_custom_emoji_id"]) == "" {
 				t.Fatalf("filter %q button label, action, selected state or icon is incorrect: %v", filter.kind, button)
 			}
 		}
@@ -238,8 +239,8 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				tokens[str(next["search_token"])] = true
 				return next
 			}
-			if strings.Contains(str(payload["text"]), "推荐") || len(keyboard) != 4 {
-				t.Fatal("expected three filter rows and one navigation row, without recommendations")
+			if strings.Contains(str(payload["text"]), "推荐") || len(keyboard) != 3 {
+				t.Fatal("expected two filter rows and one navigation row, without recommendations")
 			}
 			next := callback("p2")
 			assertBotSearchFilterSnapshot(t, f, next, "", all)
@@ -264,12 +265,18 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 				}
 				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), botSearchPosts, chatType)
 			}
-			for _, action := range []string{"tshop", "tother"} {
-				next = callback("twebsite")
-				if str(next["type"]) != "website" || integer(next["page"]) != 1 {
-					t.Fatal("directly visible website filter did not open its first page")
+			for _, action := range []string{"twebsite", "tarticle"} {
+				before := f.session()
+				next = callback(action)
+				if encode(next) != encode(before) {
+					t.Fatal("removed filter changed the active session")
 				}
-				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), "website", chatType)
+				alert := object(f.calls[len(f.calls)-1]["params"])
+				if !boolean(alert["show_alert"]) || !strings.Contains(str(alert["text"]), "重新发送关键词") {
+					t.Fatal("removed filter did not explain how to restart search")
+				}
+			}
+			for _, action := range []string{"tshop", "tother"} {
 				next = callback(action)
 				assertBotSearchFilterSnapshot(t, f, next, "", all)
 				assertBotSearchFilterKeyboard(t, object(f.calls[len(f.calls)-1]["params"]), "", chatType)
@@ -296,7 +303,7 @@ func TestBotSearchFiltersMySQLPrivateAndGroupFlow(t *testing.T) {
 			// keep their return-to-menu navigation.
 			empty := decode(encode(f.a.renderSearch(Row{"id": session["id"], "query": f.keyword, "type": "", "chat_id": f.chat["id"], "page": 1, "revision": 1}, Row{"items": []Row{}, "total": 0, "total_pages": 1})))
 			emptyKeyboard := assertBotSearchFilterKeyboard(t, empty, "", chatType)
-			wantRows := 3
+			wantRows := 2
 			if chatType == "private" {
 				wantRows++
 				lastRow := array(emptyKeyboard[len(emptyKeyboard)-1])

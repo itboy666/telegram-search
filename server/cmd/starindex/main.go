@@ -91,8 +91,11 @@ func main() {
 	case "commerce":
 		a.RunCommerce(ctx)
 		return
+	case "chat-maintenance":
+		a.RunChatMetadataMaintenance(ctx)
+		return
 	default:
-		log.Fatal("支持命令：all / serve / bot / commerce / migrate / import / maintain / channel-ingest")
+		log.Fatal("支持命令：all / serve / bot / commerce / migrate / import / maintain / channel-ingest / chat-maintenance")
 	}
 }
 

@@ -621,6 +621,9 @@ func (a *App) rememberSecurityGroup(botID int64, chat Row, inviter int64) (Row, 
 }
 func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 	chat, member := object(event["chat"]), object(event["new_chat_member"])
+	if str(chat["type"]) == "channel" {
+		return a.ChannelMembership(ctx, event, botID)
+	}
 	if (str(chat["type"]) != "group" && str(chat["type"]) != "supergroup") || integer(object(member["user"])["id"]) != botID || botID == 0 {
 		return nil
 	}

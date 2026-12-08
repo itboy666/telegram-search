@@ -25,7 +25,7 @@ func (a *App) handleChannelPost(ctx context.Context, m Row, botID, updateID int6
 	if botID <= 0 || updateID <= 0 || chatID >= 0 || messageID <= 0 ||
 		str(chat["type"]) != "channel" || !userNamePattern.MatchString(username) ||
 		integer(object(m["from"])["id"]) == botID || integer(object(m["via_bot"])["id"]) == botID ||
-		botChannelNoticePattern.MatchString(strings.TrimSpace(str(m["text"]))) {
+		botChannelServiceNotice(str(m["text"])) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -34,6 +34,10 @@ func (a *App) handleChannelPost(ctx context.Context, m Row, botID, updateID int6
 	content := botChannelPostContent(m)
 	if content == nil {
 		return nil // Ignore service messages and unsupported empty messages.
+	}
+	ready, err := a.channelIngestionPermissions(ctx, botID, chat)
+	if err != nil || !ready {
+		return err
 	}
 	key := fmt.Sprintf("message:%d", messageID)
 	album := str(m["media_group_id"])
@@ -44,14 +48,14 @@ func (a *App) handleChannelPost(ctx context.Context, m Row, botID, updateID int6
 		key = "album:" + album
 	}
 
-	_, err := a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
+	_, err = a.catalogTransaction(func(tx *sql.Tx) (Row, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		// This lock serializes album fragments and also makes disabling a
 		// source take effect before any subsequent ingestion transaction.
-		channel, err := one(tx, "SELECT enabled FROM ts_bot_channels WHERE bot_id=? AND chat_id=? FOR UPDATE", botID, chatID)
-		if err != nil || channel == nil || !boolean(channel["enabled"]) {
+		channel, err := one(tx, "SELECT enabled,ingestion_ready FROM ts_bot_channels WHERE bot_id=? AND chat_id=? FOR UPDATE", botID, chatID)
+		if err != nil || channel == nil || !boolean(channel["enabled"]) || !boolean(channel["ingestion_ready"]) {
 			return nil, err
 		}
 		notice, err := one(tx, "SELECT id FROM ts_bot_channel_posts WHERE bot_id=? AND chat_id=? AND notice_message_id=? LIMIT 1", botID, chatID, messageID)
@@ -95,6 +99,14 @@ func (a *App) handleChannelPost(ctx context.Context, m Row, botID, updateID int6
 		return a.updateChannelPost(tx, post, values, updateID, editDate, album != "", edited)
 	})
 	return err
+}
+
+func botChannelServiceNotice(text string) bool {
+	text = strings.TrimSpace(text)
+	return botChannelNoticePattern.MatchString(text) ||
+		strings.HasPrefix(text, botChatUpdateNoticePrefix) ||
+		strings.HasPrefix(text, channelRightsReadyNotice) ||
+		strings.HasPrefix(text, channelRightsMissingNotice)
 }
 
 // Telegram already supplies authoritative media fields. No external page fetch

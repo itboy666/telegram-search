@@ -19,16 +19,19 @@ const resourceSearchMigration = "016_resource_search_terms"
 const submissionMembersMigration = "017_submission_members"
 const channelIngestionMigration = "018_channel_ingestion"
 const resourceMetadataTagsMigration = "019_resource_metadata_tags"
+const channelAdminRightsMigration = "020_channel_admin_rights"
+const chatMetadataRefreshMigration = "021_chat_metadata_refresh"
+const botTransientCleanupMigration = "022_bot_transient_cleanup"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
-	migrationFiles          = append(append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...), resourceSearchMigration+".sql", channelIngestionMigration+".sql", resourceMetadataTagsMigration+".sql")
+	migrationFiles          = append(append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...), resourceSearchMigration+".sql", channelIngestionMigration+".sql", resourceMetadataTagsMigration+".sql", chatMetadataRefreshMigration+".sql", botTransientCleanupMigration+".sql")
 	migrationVersions       = func() []string {
 		versions := []string{"003_bot_search", "004_catalog_identity"}
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -101,6 +104,12 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 		"ts_resources":    {"status_reason": "VARCHAR(500) NOT NULL DEFAULT ''", "like_count": "BIGINT UNSIGNED NOT NULL DEFAULT 0"},
 		"ts_submissions":  {"members": "BIGINT UNSIGNED NULL"},
 		"ts_bot_sessions": {"page_size": "TINYINT UNSIGNED NOT NULL DEFAULT 5", "filters_expanded": "TINYINT UNSIGNED NOT NULL DEFAULT 1", "search_token": "VARCHAR(64) NOT NULL DEFAULT ''"},
+		"ts_bot_channels": {
+			"status":            "VARCHAR(20) NOT NULL DEFAULT 'unknown'",
+			"ingestion_ready":   "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"rights_checked_at": "BIGINT UNSIGNED NOT NULL DEFAULT 0",
+			"missing_rights":    "VARCHAR(500) NOT NULL DEFAULT ''",
+		},
 		"ts_bot_groups": {
 			"message_max_chars":    "INT UNSIGNED NOT NULL DEFAULT 0",
 			"block_media":          "TINYINT UNSIGNED NOT NULL DEFAULT 0",

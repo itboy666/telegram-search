@@ -79,4 +79,10 @@ func TestSearchQueryIdentity(t *testing.T) {
 	if searchQueryHash(original, 12) == searchQueryHash(original, 20) {
 		t.Fatal("changed page size reused a snapshot")
 	}
+	if searchQueryHash(original, 12) == searchQueryHash(botScopedSearchInput(original), 12) {
+		t.Fatal("Bot-only scope reused an old all-types snapshot")
+	}
+	if searchQueryHash(botScopedSearchInput(original), 12) != searchQueryHash(botScopedSearchInput(same), 12) {
+		t.Fatal("equivalent Bot query changed its snapshot identity")
+	}
 }
