@@ -120,7 +120,7 @@ func (a *App) groupPanelActor(ctx context.Context, botID int64, chat, user Row) 
 }
 
 func groupPanelPage(page string) bool {
-	return slices.Contains([]string{"home", "ads", "verify", "join", "welcome", "limits", "words"}, page)
+	return slices.Contains([]string{"home", "ads", "banconfirm", "verify", "join", "welcome", "limits", "words"}, page)
 }
 
 // Explicit setting values make retries idempotent and prevent stale buttons
@@ -136,7 +136,7 @@ func groupPanelChanges(action string) (Row, string, error) {
 	if len(parts) != 3 || parts[0] != "set" {
 		return nil, "", catalogErr(422, "按钮无效，请重新打开群管理面板。")
 	}
-	pages := map[string]string{"search_enabled": "home", "ad_mode": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join"}
+	pages := map[string]string{"search_enabled": "home", "ad_mode": "ads", "spam_ban_users": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join"}
 	page := pages[parts[1]]
 	if page == "" {
 		return nil, "", catalogErr(422, "这个设置不能通过当前按钮修改。")
@@ -171,12 +171,25 @@ func (a *App) groupPanelView(ctx context.Context, botID int64, group Row, page s
 	body := "群搜索：" + groupSearchStatus(group)
 	adLabels := map[string]string{"off": "已关闭", "links": "链接拦截", "keywords": "关键词拦截", "strict": "链接与关键词"}
 	switch page {
+	case "banconfirm":
+		title = "确认开启删除并封禁"
+		body = "仅对垃圾信息规则命中生效，包括联系人名片等严格规则。仅字数、媒体等普通限制不触发封禁。\n\n超级群中的普通成员将被永久封禁，无法自行重新入群；需群管理员在 Telegram 中解除。超级群封禁还会清除该成员的历史消息，解封无法恢复消息。普通群执行移除，重新加入限制以 Telegram 为准，建议使用超级群。\n群主、管理员免拦截，频道代发消息不会按伪造的用户身份封禁。\n\n需要机器人具有删除消息、限制成员权限。关闭开关不会解除已有封禁。垃圾拦截总开关关闭时暂停生效。"
+		rows = append(rows, []Row{b("确认开启删除并封禁", "set:spam_ban_users:1", "lock"), b("取消", "ads", "left")})
 	case "ads":
 		title = "广告拦截"
 		body = "广告规则：" + adLabels[str(group["ad_mode"])] + "\n转发拦截：" + groupPanelState(boolean(group["block_forwards"])) + "　媒体拦截：" + groupPanelState(boolean(group["block_media"])) + "\n链接按钮：" + groupPanelState(boolean(group["block_link_buttons"])) + "　重复消息：" + groupPanelState(boolean(group["block_repeats"])) + fmt.Sprintf("\n消息上限：%d 字 / %d 行（0 不限制）\n防刷屏：每人 10 秒 %d 条（0 关闭）", integer(group["message_max_chars"]), integer(group["message_max_lines"]), integer(group["flood_limit"]))
 		body += "\n垃圾信息自动删除：" + groupPanelState(boolean(group["spam_enabled"])) + "\n联系人名片拦截：" + groupPanelState(boolean(group["spam_enabled"]) && boolean(group["spam_block_contacts"]))
 		body += "\n\n严格预设：链接与关键词、转发、链接按钮、重复消息，最多 50 字 / 3 行。关键词仅匹配你配置的词表。可能拦截正常消息，请按群用途选择。\n群主和管理员免拦截；命中后删除该消息，不回复搜索结果。"
 		body += "\n垃圾信息规则在后台「群组安全」单独配置，关闭附加限制不会关闭垃圾拦截。"
+		banLabel := "仅删除"
+		if boolean(group["spam_ban_users"]) {
+			banLabel = "删除并封禁（超级群永久）"
+			if !boolean(group["spam_enabled"]) {
+				banLabel += "（垃圾拦截已关闭，暂停生效）"
+			}
+		}
+		body += "\n垃圾处理：" + banLabel + "\n封禁仅针对垃圾规则，超级群封禁会连带清除该成员历史消息。"
+		rows = append(rows, []Row{b("仅删除垃圾信息", "set:spam_ban_users:0", "settings"), b("删除并封禁…", "banconfirm", "lock")})
 		rows = append(rows, []Row{b("启用严格预设", "preset:strict", "lock"), b("关闭附加限制", "preset:off", "settings")})
 		setting("", "ad_mode", "关闭广告", "off", "拦截链接", "links", "拦截词表", "keywords", "链接＋词表", "strict")
 		setting("转发", "block_forwards", "拦截", "1", "放行", "0")

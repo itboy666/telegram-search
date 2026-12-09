@@ -516,7 +516,7 @@ func validateGroupSettings(input Row) (Row, error) {
 			n, bounds := integer(value), limits[key]
 			valid = regexp.MustCompile(`^\d+$`).MatchString(str(value)) && n >= bounds[0] && n <= bounds[1]
 			value = n
-		case "search_enabled", "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies":
+		case "search_enabled", "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies":
 			valid = str(value) == "0" || str(value) == "1"
 			value = integer(value)
 		case "join_verify_mode":
@@ -579,7 +579,7 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		}
 		keys := []string{}
 		args := []any{}
-		for _, key := range []string{"search_enabled", "verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
+		for _, key := range []string{"search_enabled", "verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
 			if value, ok := values[key]; ok {
 				keys = append(keys, key+"=?")
 				args = append(args, value)
@@ -823,6 +823,50 @@ func (a *App) moderateGroupContent(ctx context.Context, m Row, botID int64, spam
 		_, _ = a.DB.Exec("UPDATE ts_bot_groups SET last_error=? WHERE id=?", clip(reason+"；删除失败，请检查机器人管理员和删除权限。不会触发搜索。", 255), group["id"])
 		return true, nil
 	}
-	_, err = a.DB.Exec("UPDATE ts_bot_groups SET blocked_count=blocked_count+1,last_block_reason=?,last_blocked_at=?,last_error='' WHERE id=?", clip(reason, 255), time.Now().Unix(), group["id"])
+	// Escalate only a real spam match, not every deletion (length limits,
+	// service notices and ordinary media restrictions must never cause bans).
+	// sender_chat messages have a synthetic `from`; do not ban that identity.
+	issue := ""
+	if boolean(group["spam_ban_users"]) && groupSpamReason(m, group) != "" {
+		issue = a.banGroupSpamSender(ctx, m, botID)
+		if issue == "" {
+			reason += "；已封禁发送者"
+		}
+	}
+	_, err = a.DB.Exec("UPDATE ts_bot_groups SET blocked_count=blocked_count+1,last_block_reason=?,last_blocked_at=?,last_error=? WHERE id=?", clip(reason, 255), time.Now().Unix(), clip(issue, 255), group["id"])
 	return true, err
+}
+
+// This runs only after the offending message was successfully deleted.
+// Recheck the actor immediately before the irreversible-in-chat action so
+// concurrent promotions are not intentionally acted on using stale identity.
+func (a *App) banGroupSpamSender(ctx context.Context, m Row, botID int64) string {
+	chatID, userID := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
+	if len(object(m["sender_chat"])) != 0 || userID <= 0 || userID == botID || boolean(object(m["from"])["is_bot"]) {
+		return "垃圾消息已删除；无法确认个人发送者，未执行封禁。"
+	}
+	self, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chatID, "user_id": botID})
+	if err != nil || str(self["status"]) != "administrator" || !boolean(self["can_restrict_members"]) {
+		return "垃圾消息已删除；机器人缺少封禁成员权限或权限检查失败，未执行封禁。"
+	}
+	member, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chatID, "user_id": userID})
+	if err != nil {
+		return "垃圾消息已删除；无法再次确认发送者身份，未执行封禁。"
+	}
+	if str(member["status"]) == "administrator" || str(member["status"]) == "creator" {
+		return "垃圾消息已删除；发送者现为群主或管理员，已跳过封禁。"
+	}
+	if str(member["status"]) == "kicked" {
+		return "垃圾消息已删除；发送者已被封禁，无需重复操作。"
+	}
+	if str(member["status"]) != "member" && str(member["status"]) != "restricted" && str(member["status"]) != "left" {
+		return "垃圾消息已删除；发送者身份无法确认，未执行封禁。"
+	}
+	// until_date=0 means a permanent ban, reversible by a group administrator.
+	// Telegram always revokes the member's history in supergroups regardless
+	// of revoke_messages; the UI warns about that platform side effect.
+	if _, err = a.telegramForBot(ctx, botID, "banChatMember", Row{"chat_id": chatID, "user_id": userID, "until_date": 0, "revoke_messages": false}); err != nil {
+		return "垃圾消息已删除；封禁失败或结果不确定，请管理员核对成员状态及限制成员权限。"
+	}
+	return ""
 }

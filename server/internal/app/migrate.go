@@ -27,6 +27,7 @@ const groupSearchToggleMigration = "024_group_search_toggle"
 const groupSpamGuardMigration = "025_group_spam_guard"
 const botUpdateQueueMigration = "026_bot_update_queue"
 const groupSpamDefaultsMigration = "027_group_spam_defaults"
+const groupSpamBanMigration = "028_group_spam_ban"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
@@ -36,7 +37,7 @@ var (
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration, botUpdateQueueMigration, groupSpamDefaultsMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration, botUpdateQueueMigration, groupSpamDefaultsMigration, groupSpamBanMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -118,6 +119,7 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 		"ts_bot_groups": {
 			"search_enabled":              "TINYINT UNSIGNED NOT NULL DEFAULT 1",
 			"spam_enabled":                "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"spam_ban_users":              "TINYINT UNSIGNED NOT NULL DEFAULT 0",
 			"spam_block_contacts":         "TINYINT UNSIGNED NOT NULL DEFAULT 1",
 			"spam_block_checklists":       "TINYINT UNSIGNED NOT NULL DEFAULT 1",
 			"spam_block_external_replies": "TINYINT UNSIGNED NOT NULL DEFAULT 1",

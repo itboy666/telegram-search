@@ -49,6 +49,7 @@ const defaults: Record<string, any> = {
   block_repeats: 0,
   cleanup_service_messages: 0,
   spam_enabled: 1,
+  spam_ban_users: 0,
   spam_block_contacts: 1,
   spam_block_checklists: 1,
   spam_block_external_replies: 1,
@@ -68,6 +69,7 @@ const labels: Record<string, string> = {
   status: "机器人群身份",
   search_ready: "搜索授权",
   search_enabled: "群搜索开关",
+  spam_ban_users: "垃圾信息处理方式",
   missing_rights: "待补充权限",
   rights_checked_at: "最近权限检查",
   can_delete: "删除消息权限",
@@ -133,6 +135,7 @@ const spamSwitches = [
 ];
 const spamFields = [
   "spam_enabled",
+  "spam_ban_users",
   "spam_keywords",
   ...spamSwitches.map((item) => item.key),
   "last_block_reason",
@@ -167,6 +170,11 @@ function groupFact(row: Record<string, any>, key: string) {
     case "search_enabled":
     case "spam_enabled":
       return Number(value) === 1 ? "已开启" : "已关闭";
+    case "spam_ban_users":
+      if (Number(value) !== 1) return "仅删除";
+      return read("spam_enabled") && Number(row.spam_enabled) !== 1
+        ? "删除并封禁（暂停）"
+        : "删除并封禁";
     case "last_block_reason":
       return value || "暂无删除记录";
     case "last_blocked_at":
@@ -238,6 +246,33 @@ async function save() {
       saveError.value = "请检查欢迎语模板后保存。";
       await focusErrors();
       return;
+    }
+  }
+  if (write("spam_ban_users") && Object.hasOwn(form, "spam_ban_users")) {
+    if (![0, 1].includes(Number(form.spam_ban_users))) {
+      errors.value.spam_ban_users = "请选择是否同时封禁垃圾信息发送者。";
+      saveError.value = "请检查垃圾信息处理方式后保存。";
+      await focusErrors();
+      return;
+    }
+    if (
+      Number(form.spam_ban_users) === 1 &&
+      Number(current.value.spam_ban_users) !== 1
+    ) {
+      try {
+        await ElMessageBox.confirm(
+          "垃圾拦截开启时，命中垃圾信息规则的超级群普通成员将被永久封禁，无法自行重新入群；需要群管理员在 Telegram 中手动解除。Telegram 在超级群封禁时还会清除该成员的历史消息，无法通过解封恢复。普通群执行移除，重新加入限制以 Telegram 为准，建议使用超级群。联系人名片等严格规则也包含在内，正常分享可能被误判。仅因字数、媒体等其他限制删除消息不会触发此封禁。",
+          "开启删除并封禁？",
+          {
+            confirmButtonText: "确认开启",
+            cancelButtonText: "继续检查规则",
+            type: "warning",
+            closeOnClickModal: false,
+          },
+        );
+      } catch {
+        return;
+      }
     }
   }
   saving.value = true;
@@ -415,8 +450,12 @@ onMounted(load);
           }}</template></el-table-column
         >
         <el-table-column
-          v-if="read('spam_enabled') || read('last_block_reason')"
-          label="垃圾信息自动删除"
+          v-if="
+            read('spam_enabled') ||
+            read('spam_ban_users') ||
+            read('last_block_reason')
+          "
+          label="垃圾信息处理"
           min-width="180"
         >
           <template #default="{ row }">
@@ -426,6 +465,17 @@ onMounted(load);
                 :type="Number(row.spam_enabled) === 1 ? 'success' : 'info'"
                 effect="plain"
                 >{{ groupFact(row, "spam_enabled") }}</el-tag
+              >
+              <el-tag
+                v-if="read('spam_ban_users')"
+                :type="
+                  Number(row.spam_ban_users) === 1 &&
+                  (!read('spam_enabled') || Number(row.spam_enabled) === 1)
+                    ? 'warning'
+                    : 'info'
+                "
+                effect="plain"
+                >{{ groupFact(row, "spam_ban_users") }}</el-tag
               >
               <span
                 v-if="read('last_block_reason')"
@@ -799,7 +849,9 @@ onMounted(load);
             <span><IosIcon name="lock" /></span>
             <div>
               <h3>垃圾信息自动删除</h3>
-              <p>垃圾拦截默认全部开启，命中规则后静默删除当前消息。</p>
+              <p>
+                垃圾识别与严格拦截默认开启；可按群选择仅删除，或删除并封禁发送者。
+              </p>
             </div>
           </div>
           <div
@@ -827,6 +879,50 @@ onMounted(load);
             />
             <p class="field-help">
               默认开启。结合消息形式、推广内容与引流特征识别垃圾信息；命中后直接删除，不发送提示或搜索结果。群主和管理员免拦截。
+            </p>
+          </el-form-item>
+          <el-form-item
+            v-if="read('spam_ban_users')"
+            label="删除垃圾信息同时封禁发送者"
+            for="group-spam-ban-users"
+            :error="errors.spam_ban_users"
+          >
+            <el-switch
+              id="group-spam-ban-users"
+              v-model="form.spam_ban_users"
+              :active-value="1"
+              :inactive-value="0"
+              :disabled="
+                !write('spam_ban_users') ||
+                (spamControlsInactive && Number(form.spam_ban_users) !== 1)
+              "
+              aria-label="删除垃圾信息同时封禁发送者"
+              aria-describedby="group-spam-ban-users-help"
+            />
+            <p id="group-spam-ban-users-help" class="field-help">
+              默认关闭。仅对命中垃圾信息规则的普通成员生效；仅因字数、媒体等其他限制删除消息，以及清理进退群通知，不会触发封禁。群主和管理员免拦截；以频道或群身份发送的消息不按代发用户身份封禁。
+            </p>
+            <p class="field-help">
+              需要机器人拥有「删除消息」和「限制成员」权限。关闭垃圾拦截会暂停此功能，但保留这里的选择。
+            </p>
+            <el-alert
+              v-if="Number(form.spam_ban_users) === 1"
+              class="group-ban-warning"
+              title="超级群永久封禁，请核对垃圾信息规则"
+              description="联系人名片等严格规则同样适用，正常分享也可能被拦截。超级群成员被封禁后无法自行重新入群，需群管理员在 Telegram 中手动解除；关闭此开关不会解除已有封禁。超级群封禁还会清除该成员的历史消息，解封不会恢复消息。普通群执行移除，重新加入限制以 Telegram 为准，建议使用超级群。"
+              type="warning"
+              :closable="false"
+              show-icon
+            />
+            <p
+              v-if="
+                Number(form.spam_ban_users) === 1 &&
+                read('can_restrict') &&
+                !current.can_restrict
+              "
+              class="field-help"
+            >
+              尚未确认「限制成员」权限，请在 Telegram 中授权后再保存。
             </p>
           </el-form-item>
           <div
@@ -1237,6 +1333,10 @@ onMounted(load);
 .group-spam-record {
   border-top: 1px solid var(--line);
   padding-top: 20px;
+}
+.group-ban-warning {
+  width: 100%;
+  margin-top: 12px;
 }
 .group-spam-record > strong {
   display: block;

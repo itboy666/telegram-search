@@ -169,13 +169,14 @@ func (a *App) groupIssue(row Row, state, message string) error {
 	return err
 }
 func (a *App) checkGroupCapabilities(ctx context.Context, group, values Row) error {
-	if groupSearchOnlyChange(group, values) {
+	if groupSearchOnlyChange(group, values) || groupSpamBanOnlyDisable(group, values) {
 		return nil
 	}
 	merged := catalogMerge(group, values)
 	needsDelete := groupContentModerationEnabled(merged) || boolean(merged["cleanup_service_messages"])
 	needsRestrict := str(merged["join_verify_mode"]) != "" && str(merged["join_verify_mode"]) != "off"
-	if !needsDelete && !needsRestrict {
+	needsBan := boolean(merged["spam_enabled"]) && boolean(merged["spam_ban_users"])
+	if !needsDelete && !needsRestrict && !needsBan {
 		return nil
 	}
 	botID := integer(group["bot_id"])
@@ -189,15 +190,34 @@ func (a *App) checkGroupCapabilities(ctx context.Context, group, values Row) err
 	}
 	admin := str(self["status"]) == "administrator"
 	canDelete := admin && (str(chat["type"]) == "group" || boolean(self["can_delete_messages"]))
-	canRestrict := admin && str(chat["type"]) == "supergroup" && boolean(self["can_restrict_members"])
+	canRestrict := admin && boolean(self["can_restrict_members"])
 	_, _ = a.DB.Exec("UPDATE ts_bot_groups SET can_delete=?,can_restrict=? WHERE id=?", canDelete, canRestrict, group["id"])
 	if needsDelete && !canDelete {
 		return catalogErr(422, "请先授予机器人管理员及删除消息权限。")
 	}
-	if needsRestrict && !canRestrict {
+	if needsBan && (!admin || !boolean(self["can_restrict_members"])) {
+		return catalogErr(422, "删除垃圾信息并封禁需要授予机器人管理员、删除消息及限制成员权限。")
+	}
+	if needsRestrict && (str(chat["type"]) != "supergroup" || !canRestrict) {
 		return catalogErr(422, "新人验证需要超级群组，并授予机器人管理员及限制成员权限。")
 	}
 	return nil
+}
+
+// An authenticated administrator must be able to stop future bans even when
+// the bot has lost its permissions or Telegram is unavailable. Web forms can
+// include unchanged fields, but no other setting may bypass its rights check.
+func groupSpamBanOnlyDisable(group, values Row) bool {
+	value, exists := values["spam_ban_users"]
+	if !exists || str(value) != "0" {
+		return false
+	}
+	for key, value := range values {
+		if key != "spam_ban_users" && str(value) != str(group[key]) {
+			return false
+		}
+	}
+	return true
 }
 
 // GroupServiceMessage handles only batch join/leave service messages. Ordinary

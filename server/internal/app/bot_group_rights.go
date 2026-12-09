@@ -66,7 +66,7 @@ func (a *App) saveGroupSearchPermissions(botID int64, chat, member Row) ([]strin
 	status := str(member["status"])
 	admin := status == "administrator"
 	_, err := a.DB.Exec(`UPDATE ts_bot_groups SET status=?,can_delete=?,can_restrict=?,search_ready=?,rights_checked_at=?,missing_rights=?,updated_at=? WHERE bot_id=? AND chat_id=?`,
-		status, admin && boolean(member["can_delete_messages"]), admin && str(chat["type"]) == "supergroup" && boolean(member["can_restrict_members"]),
+		status, admin && boolean(member["can_delete_messages"]), admin && boolean(member["can_restrict_members"]),
 		len(missing) == 0, time.Now().Unix(), strings.Join(missing, "、"), now(), botID, chat["id"])
 	return missing, err
 }
