@@ -49,6 +49,16 @@ func (a *App) channelUpdateCommand(ctx context.Context, message, bot Row, edited
 }
 
 func (a *App) botChatUpdate(ctx context.Context, message Row, botID int64, argument string) error {
+	return a.botChatUpdateRequest(ctx, message, botID, argument, false)
+}
+
+// A freshly authorized button click can reuse an old panel message after the
+// cooldown. Ordinary /update deliveries retain their message replay fence.
+func (a *App) botChatUpdateFromPanel(ctx context.Context, message Row, botID int64) error {
+	return a.botChatUpdateRequest(ctx, message, botID, "", true)
+}
+
+func (a *App) botChatUpdateRequest(ctx context.Context, message Row, botID int64, argument string, fromPanel bool) error {
 	chat, from := object(message["chat"]), object(message["from"])
 	chatID, userID := integer(chat["id"]), integer(from["id"])
 	kind := str(chat["type"])
@@ -105,7 +115,7 @@ func (a *App) botChatUpdate(ctx context.Context, message Row, botID int64, argum
 			return err
 		}
 	}
-	job, err := a.enqueueChatMetadataRefresh(ctx, botID, chat, userID, integer(message["message_id"]))
+	job, err := a.enqueueChatMetadataRefreshRequest(ctx, botID, chat, userID, integer(message["message_id"]), fromPanel)
 	if err != nil {
 		return err
 	}

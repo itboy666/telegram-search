@@ -106,6 +106,9 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		if text == "" {
 			return nil
 		}
+		if command == "start" {
+			return a.botGroupStart(ctx, m, botID)
+		}
 		if e = a.requireGroupSearchPermissions(ctx, botID, chat); e != nil {
 			var de *DomainError
 			if errors.As(e, &de) && (command == "" || command == "search") && botSearchTooLong(arg) {
@@ -422,6 +425,9 @@ func (a *App) answerCallback(ctx context.Context, cb Row, text string, alert boo
 }
 func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 	data := str(cb["data"])
+	if strings.HasPrefix(data, "g:") {
+		return a.groupPanelCallback(ctx, cb, botID)
+	}
 	if strings.HasPrefix(data, "c:") {
 		return a.botCommerceCallback(ctx, cb, botID)
 	}

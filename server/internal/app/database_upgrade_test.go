@@ -56,6 +56,12 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO ts_bot_groups(bot_id,chat_id,title,ad_keywords,allow_domains,welcome_enabled,welcome_template,created_at,updated_at) VALUES(1,-42,'Upgrade test','','',0,?,?,?)", "自定义欢迎 {{mention}}", now(), now()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.Exec("ALTER TABLE ts_bot_groups DROP COLUMN message_max_lines, DROP COLUMN block_link_buttons, DROP COLUMN block_repeats, DROP COLUMN cleanup_service_messages"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE ts_bot_groups SET rights_checked_at=123456,missing_rights='管理欢迎消息'"); err != nil {
+		t.Fatal(err)
+	}
 
 	csrf := randomHex(24)
 	createSession := func(name string, super bool) string {
@@ -140,6 +146,18 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if err := db.QueryRow("SELECT welcome_enabled,welcome_template,search_ready FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate, &searchReady); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" || searchReady {
 		t.Fatalf("upgrade should enable group welcome while retaining its customized template: %t, %q, %v", welcomeEnabled, welcomeTemplate, err)
 	}
+	newRules, err := one(db, "SELECT message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range newRules {
+		if integer(value) != 0 {
+			t.Fatalf("upgrade must leave new moderation off and expire stale rights: %s=%v", key, value)
+		}
+	}
+	if _, err = db.Exec("UPDATE ts_bot_groups SET message_max_lines=3,block_link_buttons=1,block_repeats=1,cleanup_service_messages=1,rights_checked_at=654321 WHERE bot_id=1 AND chat_id=-42"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +169,10 @@ func TestDatabaseUpgrade(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled); err != nil || welcomeEnabled {
 		t.Fatalf("subsequent migration must retain explicit welcome settings: %t, %v", welcomeEnabled, err)
+	}
+	newRules, err = one(db, "SELECT message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil || integer(newRules["message_max_lines"]) != 3 || integer(newRules["block_link_buttons"]) != 1 || integer(newRules["block_repeats"]) != 1 || integer(newRules["cleanup_service_messages"]) != 1 || integer(newRules["rights_checked_at"]) != 654321 {
+		t.Fatal("repeated upgrade must preserve configured rules and fresh rights", newRules, err)
 	}
 	var installRows, auditRows int
 	var siteName, passwordHash string

@@ -3,12 +3,18 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBotDefaultAdministratorRightsMatchChatCapabilities(t *testing.T) {
 	group := botDefaultAdministratorRights(false)
+	if boolean(group["can_send_welcome_messages"]) {
+		t.Fatal("default rights request the unrelated native welcome feature")
+	}
 	// The proposed permissions must satisfy the actual admission checks, for
 	// both ordinary groups and supergroups with topics enabled.
 	for _, chat := range []Row{{"type": "group"}, {"type": "supergroup", "is_forum": true}} {
@@ -41,6 +47,89 @@ func TestBotDefaultAdministratorRightsMatchChatCapabilities(t *testing.T) {
 	}
 	if boolean(group["is_anonymous"]) || boolean(channel["is_anonymous"]) {
 		t.Fatal("bot invitation must not request anonymous administrator identity")
+	}
+}
+
+func TestBotGroupAuthorizationURL(t *testing.T) {
+	link := botGroupAuthorizationURL(" @GroupSearchBot ")
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Host != "t.me" || u.Path != "/GroupSearchBot" || u.Query().Get("startgroup") != "manage" {
+		t.Fatal("invalid administrator invitation", link, err)
+	}
+	// The official + separators decode as spaces in a conventional URL query.
+	rights := strings.Fields(u.Query().Get("admin"))
+	for _, key := range []string{"change_info", "delete_messages", "restrict_members", "invite_users", "pin_messages", "manage_topics", "promote_members", "manage_video_chats", "manage_chat", "post_stories", "edit_stories", "delete_stories", "manage_tags"} {
+		if !slices.Contains(rights, key) {
+			t.Fatalf("invitation omits supported group permission %s", key)
+		}
+	}
+	for _, key := range []string{"post_messages", "edit_messages", "manage_direct_messages", "send_welcome_messages", "anonymous"} {
+		if slices.Contains(rights, key) {
+			t.Fatalf("invitation requests unrelated permission %s", key)
+		}
+	}
+	for _, username := range []string{"", "@", "bot?start=evil", "bot/path", "bot&admin=x", strings.Repeat("x", 33)} {
+		if link := botGroupAuthorizationURL(username); link != "" {
+			t.Fatal("unsafe bot username produced a link", username, link)
+		}
+	}
+	if botGroupAuthorizationURL("sooo") == "" {
+		t.Fatal("short collectible bot username was rejected")
+	}
+}
+
+func TestBotGroupNativeWelcomeRightDoesNotBlockSearch(t *testing.T) {
+	for _, chat := range []Row{{"type": "group"}, {"type": "supergroup"}, {"type": "supergroup", "is_forum": true}} {
+		member := fullGroupBotMember(Row{"id": 1}, "administrator")
+		member["can_send_welcome_messages"] = false
+		if missing := groupAdminMissingRights(chat, member); len(missing) != 0 {
+			t.Fatalf("locked native welcome right blocks an otherwise authorized chat: %v", missing)
+		}
+		delete(member, "can_send_welcome_messages")
+		if missing := groupAdminMissingRights(chat, member); len(missing) != 0 {
+			t.Fatalf("older API response without native welcome right blocks search: %v", missing)
+		}
+		member["can_delete_messages"] = false
+		if missing := groupAdminMissingRights(chat, member); !slices.Contains(missing, "删除消息") {
+			t.Fatalf("welcome compatibility bypassed deletion permission: %v", missing)
+		}
+	}
+}
+
+func TestBotGroupWelcomePermissionCacheUpgrade(t *testing.T) {
+	f := newBotGroupFixture(t, "supergroup", 0)
+	botID := integer(f.bot["id"])
+	if _, err := f.a.rememberSecurityGroup(botID, f.chat, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.botMember["can_send_welcome_messages"] = false
+	cacheDenial := func(missing string) {
+		t.Helper()
+		_, err := f.a.DB.Exec("UPDATE ts_bot_groups SET status='administrator',search_ready=0,rights_checked_at=?,missing_rights=? WHERE bot_id=? AND chat_id=?", time.Now().Unix(), missing, botID, f.chat["id"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.calls = nil
+	}
+	cacheDenial("管理欢迎消息")
+	if err := f.a.requireGroupSearchPermissions(context.Background(), botID, f.chat); err != nil {
+		t.Fatal("legacy denial was not refreshed immediately", err)
+	}
+	if len(f.calls) != 1 || str(f.calls[0]["method"]) != "getChatMember" {
+		t.Fatal("legacy cache was accepted without live membership confirmation", f.calls)
+	}
+	f.calls = nil
+	if err := f.a.requireGroupSearchPermissions(context.Background(), botID, f.chat); err != nil || len(f.calls) != 0 {
+		t.Fatal("recovered permissions should reuse normal cache", err, f.calls)
+	}
+	f.botMember["can_delete_messages"] = false
+	cacheDenial("管理欢迎消息、删除消息")
+	if err := f.a.requireGroupSearchPermissions(context.Background(), botID, f.chat); err == nil {
+		t.Fatal("legacy welcome denial bypassed a genuinely missing permission")
+	}
+	row, err := one(f.a.DB, "SELECT search_ready,missing_rights FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, f.chat["id"])
+	if err != nil || boolean(row["search_ready"]) || str(row["missing_rights"]) != "删除消息" {
+		t.Fatal("refreshed denial did not preserve the actionable missing permission", row, err)
 	}
 }
 

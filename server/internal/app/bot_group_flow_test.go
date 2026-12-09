@@ -96,6 +96,8 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 		for _, key := range []string{
 			"bot:" + str(tgID), "bot-callback:" + str(tgID),
 			fmt.Sprintf("group-welcome:%d:%d", botID, chatID),
+			fmt.Sprintf("group-start:%d:%d:%d", botID, chatID, tgID),
+			fmt.Sprintf("group-start-chat:%d:%d", botID, chatID),
 			fmt.Sprintf("group-config:%d:%d:%d", botID, chatID, tgID),
 			fmt.Sprintf("group-rights-notice:%d:%d", botID, chatID),
 			fmt.Sprintf("guard-search:%d:%d", botID, tgID),
@@ -226,7 +228,7 @@ func TestBotGroupSearchRequiresFullAdminRights(t *testing.T) {
 		}
 		for _, right := range []string{"can_manage_chat", "can_delete_messages", "can_manage_video_chats",
 			"can_restrict_members", "can_promote_members", "can_change_info", "can_invite_users", "can_pin_messages",
-			"can_manage_tags", "can_send_welcome_messages", "can_post_stories", "can_edit_stories", "can_delete_stories"} {
+			"can_manage_tags", "can_post_stories", "can_edit_stories", "can_delete_stories"} {
 			incomplete := catalogMerge(member, Row{right: false})
 			if missing := groupAdminMissingRights(chat, incomplete); len(missing) == 0 {
 				t.Fatalf("administrator without %s was accepted in %v", right, chat)
@@ -277,8 +279,15 @@ func TestBotGroupPersonalCommandsAndMenuIsolation(t *testing.T) {
 					t.Fatal("group start/help did not send one search-only help message")
 				}
 				params := object(f.calls[0]["params"])
-				if str(params["text"]) != botGroupHelp || params["reply_markup"] != nil || integer(params["message_thread_id"]) != 77 {
+				if integer(params["message_thread_id"]) != 77 {
 					t.Fatal("group help leaked personal navigation or lost topic context")
+				}
+				if command == "/help" {
+					if str(params["text"]) != botGroupHelp || params["reply_markup"] != nil {
+						t.Fatal("group help leaked personal navigation")
+					}
+				} else if !strings.Contains(str(params["text"]), "群搜索与安全管理") || params["reply_markup"] == nil {
+					t.Fatal("group start did not expose management navigation")
 				}
 			}
 			// A private home or wallet forwarded to a group cannot be operated.

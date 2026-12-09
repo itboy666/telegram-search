@@ -511,12 +511,12 @@ func validateGroupSettings(input Row) (Row, error) {
 			n := integer(value)
 			valid = (n == 0 || n >= 4 && n <= 30) && regexp.MustCompile(`^\d+$`).MatchString(str(value))
 			value = n
-		case "message_max_chars", "join_timeout_seconds", "join_max_attempts":
-			limits := map[string][2]int64{"message_max_chars": {0, 4096}, "join_timeout_seconds": {30, 3600}, "join_max_attempts": {1, 10}}
+		case "message_max_chars", "message_max_lines", "join_timeout_seconds", "join_max_attempts":
+			limits := map[string][2]int64{"message_max_chars": {0, 4096}, "message_max_lines": {0, 100}, "join_timeout_seconds": {30, 3600}, "join_max_attempts": {1, 10}}
 			n, bounds := integer(value), limits[key]
 			valid = regexp.MustCompile(`^\d+$`).MatchString(str(value)) && n >= bounds[0] && n <= bounds[1]
 			value = n
-		case "welcome_enabled", "block_media", "block_forwards":
+		case "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages":
 			valid = str(value) == "0" || str(value) == "1"
 			value = integer(value)
 		case "join_verify_mode":
@@ -579,7 +579,7 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		}
 		keys := []string{}
 		args := []any{}
-		for _, key := range []string{"verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards"} {
+		for _, key := range []string{"verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages"} {
 			if value, ok := values[key]; ok {
 				keys = append(keys, key+"=?")
 				args = append(args, value)
@@ -648,13 +648,13 @@ func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 		}
 	}
 	if joined && a.RateLimit(fmt.Sprintf("group-welcome:%d:%v", botID, chat["id"]), 1, 300) == nil {
-		_, err = a.Telegram(ctx, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(missing)})
+		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(missing), "reply_markup": a.groupPanelMarkup(ctx, botID, chat)})
 	} else if !joined && groupPresent(member) && boolean(group["search_ready"]) != (len(missing) == 0) {
 		text := groupRightsMessage(strings.Join(missing, "、"))
 		if len(missing) == 0 {
 			text = "✅ 管理员权限已完整授权，群搜索已开启。直接发送关键词即可搜索。"
 		}
-		_, err = a.Telegram(ctx, "sendMessage", Row{"chat_id": chat["id"], "text": text})
+		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": text, "reply_markup": a.groupPanelMarkup(ctx, botID, chat)})
 	}
 	return err
 }
@@ -684,7 +684,7 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	if err != nil {
 		return err
 	}
-	member, err := a.Telegram(ctx, "getChatMember", Row{"chat_id": chat, "user_id": user})
+	member, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chat, "user_id": user})
 	if err != nil {
 		return catalogErr(403, "暂时无法确认管理员身份，请将机器人设为群管理员后重试。")
 	}
@@ -696,7 +696,7 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	if err != nil {
 		return err
 	}
-	missing, err := a.refreshGroupSearchPermissions(ctx, botID, object(m["chat"]))
+	_, err = a.refreshGroupSearchPermissions(ctx, botID, object(m["chat"]))
 	if err != nil {
 		return err
 	}
@@ -722,6 +722,9 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 		}
 		changes["verify_mode"] = arg
 	case "ads":
+		if arg == "" {
+			return a.sendGroupPanel(ctx, m, botID, "ads")
+		}
 		if arg == "on" {
 			arg = "links"
 		}
@@ -757,27 +760,7 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 			return err
 		}
 	}
-	p := a.securityPolicy(botID, chat)
-	origin := "本群设置"
-	if !boolean(a.securitySettings()["allow_group_override"]) {
-		origin = "总后台统一管理"
-	} else if str(row["verify_mode"]) == "inherit" {
-		origin = "继承总后台"
-	}
-	flood := "关闭"
-	if integer(row["flood_limit"]) > 0 {
-		flood = fmt.Sprintf("每人 10 秒最多 %d 条，重复内容 30 秒最多 3 条", integer(row["flood_limit"]))
-	}
-	title := "本群安全设置"
-	if len(changes) > 0 {
-		title = "群设置已保存"
-	}
-	rights := "群搜索：已开启（管理员权限完整）"
-	if missing != "" {
-		rights = groupRightsMessage(missing)
-	}
-	text := fmt.Sprintf("%s\n\n%s\n\n搜索验证：%s\n来源：%s\n新人验证：%s（%d 秒，最多 %d 次）\n消息字数上限：%d（0 关闭）\n入群欢迎：%t\n媒体拦截：%t，转发拦截：%t\n广告规则：%s\n防刷屏：%s\n\n可配置项目：搜索验证方式、新人验证方式、消息字数上限、入群欢迎、媒体与转发拦截、广告规则及关键词、允许名单、防刷屏。\n\n新人验证独立于搜索验证，禁言后在机器人私聊回答；词表可清空。群主与管理员免拦截。", title, rights, securityModeNames[str(p["mode"])], origin, securityModeNames[str(row["join_verify_mode"])], integer(row["join_timeout_seconds"]), integer(row["join_max_attempts"]), integer(row["message_max_chars"]), boolean(row["welcome_enabled"]), boolean(row["block_media"]), boolean(row["block_forwards"]), map[string]string{"off": "关闭", "links": "拦截链接", "keywords": "拦截关键词", "strict": "链接及关键词"}[str(row["ad_mode"])], flood)
-	return a.securitySend(ctx, m, text)
+	return a.sendGroupPanel(ctx, catalogMerge(m, Row{"_group_settings_saved": len(changes) > 0}), botID, "home")
 }
 func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
@@ -791,28 +774,22 @@ func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if group == nil || str(group["ad_mode"]) == "off" && integer(group["flood_limit"]) == 0 && integer(group["message_max_chars"]) == 0 && !boolean(group["block_media"]) && !boolean(group["block_forwards"]) {
+	if group == nil || !groupContentModerationEnabled(group) {
 		return false, nil
 	}
 	reason := groupMessageReason(m, group)
-	text := str(m["text"])
-	if text == "" {
-		text = str(m["caption"])
+	floodReason, err := a.groupFloodReason(botID, chat, user, m, group)
+	if err != nil {
+		return true, err
 	}
-	if user > 0 && integer(group["flood_limit"]) > 0 && integer(m["edit_date"]) == 0 {
-		err = a.RateLimit(fmt.Sprintf("group-flood:%d:%d:%d", botID, chat, user), int(integer(group["flood_limit"])), 10)
-		if err == nil && text != "" {
-			err = a.RateLimit(fmt.Sprintf("group-repeat:%d:%d:%d:%s", botID, chat, user, hash(securityClean(text))), 3, 30)
-		}
-		if err != nil && reason == "" {
-			reason = "刷屏"
-		}
+	if reason == "" {
+		reason = floodReason
 	}
 	if reason == "" {
 		return false, nil
 	}
 	if len(object(m["sender_chat"])) == 0 && user > 0 {
-		member, e := a.Telegram(ctx, "getChatMember", Row{"chat_id": chat, "user_id": user})
+		member, e := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chat, "user_id": user})
 		if e != nil {
 			_, _ = a.DB.Exec("UPDATE ts_bot_groups SET last_error=? WHERE id=?", clip(reason+"；无法检查发言者身份，已跳过删除且不会触发搜索。", 255), group["id"])
 			return true, nil
@@ -821,7 +798,7 @@ func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 			return false, nil
 		}
 	}
-	if _, err = a.Telegram(ctx, "deleteMessage", Row{"chat_id": chat, "message_id": m["message_id"]}); err != nil {
+	if _, err = a.telegramForBot(ctx, botID, "deleteMessage", Row{"chat_id": chat, "message_id": m["message_id"]}); err != nil {
 		_, _ = a.DB.Exec("UPDATE ts_bot_groups SET last_error=? WHERE id=?", clip(reason+"；删除失败，请检查机器人管理员和删除权限。不会触发搜索。", 255), group["id"])
 		return true, nil
 	}

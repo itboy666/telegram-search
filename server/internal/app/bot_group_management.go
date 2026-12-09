@@ -122,6 +122,9 @@ func groupMessageReason(m, group Row) string {
 	if limit := integer(group["message_max_chars"]); limit > 0 && int64(utf8.RuneCountInString(text)) > limit {
 		return fmt.Sprintf("消息超长（%d 字 / 上限 %d 字）", utf8.RuneCountInString(text), limit)
 	}
+	if limit := integer(group["message_max_lines"]); limit > 0 && int64(groupMessageLines(text)) > limit {
+		return fmt.Sprintf("消息行数过多（%d 行 / 上限 %d 行）", groupMessageLines(text), limit)
+	}
 	if boolean(group["block_media"]) {
 		for _, key := range []string{"photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note", "contact", "location", "venue", "poll", "dice", "game"} {
 			if m[key] != nil {
@@ -131,6 +134,9 @@ func groupMessageReason(m, group Row) string {
 	}
 	if boolean(group["block_forwards"]) && (m["forward_origin"] != nil || m["forward_from"] != nil || m["forward_from_chat"] != nil || m["forward_date"] != nil || boolean(m["is_automatic_forward"])) {
 		return "转发消息"
+	}
+	if boolean(group["block_link_buttons"]) && groupMessageHasLinkButtons(m) {
+		return "外链按钮消息"
 	}
 	return securityAdReason(m, group)
 }
@@ -161,16 +167,17 @@ func (a *App) groupIssue(row Row, state, message string) error {
 }
 func (a *App) checkGroupCapabilities(ctx context.Context, group, values Row) error {
 	merged := catalogMerge(group, values)
-	needsDelete := integer(merged["message_max_chars"]) > 0 || boolean(merged["block_media"]) || boolean(merged["block_forwards"]) || str(merged["ad_mode"]) != "off" || integer(merged["flood_limit"]) > 0
+	needsDelete := groupContentModerationEnabled(merged) || boolean(merged["cleanup_service_messages"])
 	needsRestrict := str(merged["join_verify_mode"]) != "" && str(merged["join_verify_mode"]) != "off"
 	if !needsDelete && !needsRestrict {
 		return nil
 	}
-	chat, err := a.Telegram(ctx, "getChat", Row{"chat_id": group["chat_id"]})
+	botID := integer(group["bot_id"])
+	chat, err := a.telegramForBot(ctx, botID, "getChat", Row{"chat_id": group["chat_id"]})
 	if err != nil {
 		return catalogErr(422, "无法读取群资料，请确认机器人仍在群内。")
 	}
-	self, err := a.Telegram(ctx, "getChatMember", Row{"chat_id": group["chat_id"], "user_id": group["bot_id"]})
+	self, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": group["chat_id"], "user_id": botID})
 	if err != nil {
 		return catalogErr(422, "无法确认机器人群权限，请重试。")
 	}
@@ -200,10 +207,13 @@ func (a *App) GroupServiceMessage(ctx context.Context, m Row, botID int64) (bool
 				return true, err
 			}
 		}
-		return true, nil
+		return true, a.cleanupGroupServiceMessage(ctx, m, botID)
 	}
 	if left := object(m["left_chat_member"]); len(left) > 0 {
-		return true, a.endGroupJoin(botID, integer(chat["id"]), integer(left["id"]), integer(m["_update_id"]))
+		if err := a.endGroupJoin(botID, integer(chat["id"]), integer(left["id"]), integer(m["_update_id"])); err != nil {
+			return true, err
+		}
+		return true, a.cleanupGroupServiceMessage(ctx, m, botID)
 	}
 	return false, nil
 }

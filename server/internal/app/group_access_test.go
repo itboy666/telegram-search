@@ -73,7 +73,7 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"message_max_chars", "block_media", "block_forwards", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "can_restrict"} {
+	for _, field := range []string{"message_max_chars", "message_max_lines", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "can_restrict"} {
 		if err := access.CheckWrite("bot_groups", Row{field: 0}); err == nil {
 			t.Fatal("ungranted group field was writable:", field)
 		}
@@ -148,6 +148,11 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	token, csrf := session(operator)
 	if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"message_max_chars": 100}); status != 403 {
 		t.Fatal("HTTP allowed ungranted group field", status)
+	}
+	for _, field := range []string{"message_max_lines", "block_link_buttons", "block_repeats", "cleanup_service_messages"} {
+		if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{field: 1}); status != 403 {
+			t.Fatal("HTTP allowed ungranted new group rule", field, status)
+		}
 	}
 	if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"welcome_template": "欢迎 {{mention}}"}); status != 200 {
 		t.Fatal("HTTP rejected granted welcome field", status)

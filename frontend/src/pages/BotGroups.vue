@@ -41,8 +41,12 @@ const defaults: Record<string, any> = {
   allow_domains: "",
   flood_limit: 0,
   message_max_chars: 0,
+  message_max_lines: 0,
   block_media: 0,
   block_forwards: 0,
+  block_link_buttons: 0,
+  block_repeats: 0,
+  cleanup_service_messages: 0,
   join_verify_mode: "off",
   join_timeout_seconds: 180,
   join_max_attempts: 3,
@@ -72,8 +76,29 @@ const firstFields = [
   "allow_domains",
   "flood_limit",
   "message_max_chars",
+  "message_max_lines",
   "block_media",
   "block_forwards",
+  "block_link_buttons",
+  "block_repeats",
+  "cleanup_service_messages",
+];
+const extraSwitches = [
+  {
+    key: "block_link_buttons",
+    label: "拦截链接按钮",
+    help: "删除带外部链接、登录或网页应用按钮的普通成员消息，避免按钮广告绕过文字检查。",
+  },
+  {
+    key: "block_repeats",
+    label: "独立拦截重复消息",
+    help: "同一成员 30 秒内发送相同内容超过 3 次时删除；即使关闭防刷屏，也可单独启用。",
+  },
+  {
+    key: "cleanup_service_messages",
+    label: "清理进退群通知",
+    help: "仅清理 Telegram 自动生成的加入、退出群通知，保留机器人欢迎语和新人验证。",
+  },
 ];
 const joinFields = [
   "join_verify_mode",
@@ -209,7 +234,7 @@ onMounted(load);
         <div>
           <strong>统一管理，按群设置</strong>
           <p>
-            群搜索需要将机器人设为管理员，并开启该群所有适用的管理员权限。
+            群搜索需要将机器人设为管理员，并开启适用的群管理权限；客户端锁定的“发送问候语”不影响搜索。
             群主、当前管理员及仍在群内的机器人邀请人可以使用
             <code>/groupsettings</code> 配置本群。
           </p>
@@ -278,16 +303,19 @@ onMounted(load);
                 v-if="read('search_ready')"
                 :type="Number(row.search_ready) === 1 ? 'success' : 'warning'"
                 effect="plain"
-              >{{ groupFact(row, "search_ready") }}</el-tag>
+                >{{ groupFact(row, "search_ready") }}</el-tag
+              >
               <span
                 v-if="read('missing_rights') && row.missing_rights"
                 class="group-rights-summary"
                 :title="row.missing_rights"
-              >{{ row.missing_rights }}</span>
+                >{{ row.missing_rights }}</span
+              >
               <span
                 v-else-if="!read('search_ready')"
                 class="group-rights-summary"
-              >—</span>
+                >—</span
+              >
             </div>
           </template>
         </el-table-column>
@@ -406,7 +434,7 @@ onMounted(load);
       <el-alert
         v-if="read('search_ready') && Number(current.search_ready) !== 1"
         title="群搜索暂不可用"
-        description="请在 Telegram 群中将机器人设置为管理员，开启所有适用的管理员权限，然后使用 /groupsettings 检查。"
+        description="请在 Telegram 群中将机器人设置为管理员，开启适用的管理员权限，再点击管理面板的“重新检查权限”；客户端锁定的“发送问候语”不影响搜索。"
         type="warning"
         :closable="false"
         show-icon
@@ -502,6 +530,25 @@ onMounted(load);
               </p>
             </el-form-item>
             <el-form-item
+              v-if="read('message_max_lines')"
+              label="单条消息最多行数"
+              for="group-message-max-lines"
+              :error="errors.message_max_lines"
+            >
+              <el-input-number
+                id="group-message-max-lines"
+                v-model="form.message_max_lines"
+                :min="0"
+                :max="100"
+                :precision="0"
+                controls-position="right"
+                :disabled="!write('message_max_lines')"
+              />
+              <p class="field-help">
+                0 为关闭。按消息中的实际换行计数，超过上限静默删除。
+              </p>
+            </el-form-item>
+            <el-form-item
               v-if="read('flood_limit')"
               label="每人 10 秒内消息上限"
               for="group-flood-limit"
@@ -522,7 +569,11 @@ onMounted(load);
             </el-form-item>
           </div>
           <div
-            v-if="read('block_media') || read('block_forwards')"
+            v-if="
+              read('block_media') ||
+              read('block_forwards') ||
+              extraSwitches.some((item) => read(item.key))
+            "
             class="group-switch-list"
           >
             <el-form-item
@@ -563,6 +614,25 @@ onMounted(load);
                 拦截带转发来源的普通成员消息。群管理员免拦截。
               </p>
             </el-form-item>
+            <template v-for="item in extraSwitches" :key="item.key">
+              <el-form-item
+                v-if="read(item.key)"
+                :label="item.label"
+                :for="`group-${item.key.replaceAll('_', '-')}`"
+                :error="errors[item.key]"
+                class="group-switch-item"
+              >
+                <el-switch
+                  :id="`group-${item.key.replaceAll('_', '-')}`"
+                  v-model="form[item.key]"
+                  :active-value="1"
+                  :inactive-value="0"
+                  :disabled="!write(item.key)"
+                  :aria-label="item.label"
+                />
+                <p class="field-help">{{ item.help }}</p>
+              </el-form-item>
+            </template>
           </div>
           <el-form-item
             v-if="read('ad_mode')"

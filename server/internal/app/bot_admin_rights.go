@@ -3,7 +3,30 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 )
+
+// Telegram's group invitation link only accepts these chatAdminRights names.
+// Posting/editing channel messages and managing channel direct messages are
+// channel-only. Telegram's native welcome-message right is not an invitation
+// link option and is unrelated to the ordinary sendMessage welcome we use.
+func botGroupAuthorizationURL(username string) string {
+	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+	if username == "" || len(username) > 32 {
+		return ""
+	}
+	for _, r := range username {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
+			return ""
+		}
+	}
+	rights := []string{
+		"change_info", "delete_messages", "restrict_members", "invite_users",
+		"pin_messages", "manage_topics", "promote_members", "manage_video_chats",
+		"manage_chat", "post_stories", "edit_stories", "delete_stories", "manage_tags",
+	}
+	return "https://t.me/" + username + "?startgroup=manage&admin=" + strings.Join(rights, "+")
+}
 
 // These are the permissions Telegram suggests when an operator adds the bot
 // as an administrator. They do not grant access: the operator may change them,
@@ -21,7 +44,7 @@ func botDefaultAdministratorRights(forChannels bool) Row {
 		"can_post_stories":          !forChannels,
 		"can_edit_stories":          !forChannels,
 		"can_delete_stories":        !forChannels,
-		"can_send_welcome_messages": !forChannels,
+		"can_send_welcome_messages": false,
 	}
 	if forChannels {
 		rights["can_post_messages"] = true

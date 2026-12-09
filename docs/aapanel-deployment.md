@@ -60,3 +60,5 @@ curl -fsS https://idcso.iid.hk/healthz
 包含 `019_resource_metadata_tags` 的版本新增历史资源标签补全检查点。先执行迁移再重启，Web 服务会按每批 200 条自动追加 Telegram 标题、简介中的 `#标签`，并重建搜索词项；无需重新采集、手动修改资源或重发频道帖子。重复迁移保留进度，历史审核状态与完整内容不变。自动提取采用追加合并方式，旧标签不会因简介变化被自动删除；需要删除时在资源标签中人工调整。检查进度可比较 `ts_resource_search_state` 中 `id=2` 的 `last_resource_id` 与 `ts_resources` 的最大 ID。
 
 服务器配置和密钥集中保存在项目目录的 `.env`、`.bot-token.key`、`.commerce.key`，随数据库一并独立备份。
+
+包含 `023_group_control_panel` 的版本须在构建后、重启前执行迁移。迁移为 `ts_bot_groups` 增加 4 个默认关闭的管理字段（行数、链接按钮、重复消息、进退群提示清理），并一次性使旧权限缓存失效；不会自动给已有群启用删除规则。重启后用群内 `/groupsettings` 打开新面板，点击“重新检查权限”确认实时权限。

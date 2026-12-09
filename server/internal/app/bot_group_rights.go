@@ -31,9 +31,11 @@ func groupAdminMissingRights(chat, member Row) []string {
 	}
 	// These flags are only applicable when Telegram exposes the corresponding
 	// capabilities for this chat. Older/basic groups do not have every feature.
+	// can_send_welcome_messages controls Telegram's native welcome messages;
+	// it may be locked off by Telegram and is not needed for search or our
+	// ordinary sendMessage-based welcomes. Never use it as an admission gate.
 	for _, right := range []struct{ field, label string }{
 		{"can_manage_tags", "管理成员标签"},
-		{"can_send_welcome_messages", "管理欢迎消息"},
 		{"can_post_stories", "发布快拍"},
 		{"can_edit_stories", "编辑快拍"},
 		{"can_delete_stories", "删除快拍"},
@@ -78,10 +80,10 @@ func (a *App) refreshGroupSearchPermissions(ctx context.Context, botID int64, ch
 	var member Row
 	var err error
 	if str(chat["type"]) == "" {
-		chat, err = a.Telegram(checkCtx, "getChat", Row{"chat_id": chatID})
+		chat, err = a.telegramForBot(checkCtx, botID, "getChat", Row{"chat_id": chatID})
 	}
 	if err == nil {
-		member, err = a.Telegram(checkCtx, "getChatMember", Row{"chat_id": chatID, "user_id": botID})
+		member, err = a.telegramForBot(checkCtx, botID, "getChatMember", Row{"chat_id": chatID, "user_id": botID})
 	}
 	if err != nil || len(member) == 0 {
 		missing := "暂时无法确认机器人权限，请检查机器人仍在群内并重试"
@@ -112,7 +114,11 @@ func (a *App) requireGroupSearchPermissions(ctx context.Context, botID int64, ch
 	}
 	checked := integer(group["rights_checked_at"])
 	age := time.Now().Unix() - checked
-	if checked > 0 && age >= 0 && age < groupRightsCacheSeconds {
+	// Older releases cached a denial for the unrelated native welcome right.
+	// Revalidate those entries live once after upgrading instead of making an
+	// already-authorized group wait for the old cache to expire.
+	legacyWelcomeDenial := strings.Contains(str(group["missing_rights"]), "管理欢迎消息")
+	if checked > 0 && age >= 0 && age < groupRightsCacheSeconds && !legacyWelcomeDenial {
 		if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
 			return nil
 		}

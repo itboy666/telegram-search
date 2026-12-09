@@ -30,6 +30,10 @@ func chatMetadataRefreshSchemaMissing(err error) bool {
 // duplicate commands, bounds backlog, and prevents one chat from monopolizing
 // the worker pool by repeatedly submitting the same update.
 func (a *App) enqueueChatMetadataRefresh(ctx context.Context, botID int64, chat Row, requestedBy, messageID int64) (Row, error) {
+	return a.enqueueChatMetadataRefreshRequest(ctx, botID, chat, requestedBy, messageID, false)
+}
+
+func (a *App) enqueueChatMetadataRefreshRequest(ctx context.Context, botID int64, chat Row, requestedBy, messageID int64, fromPanel bool) (Row, error) {
 	kind, chatID := str(chat["type"]), integer(chat["id"])
 	if botID <= 0 || chatID >= 0 || messageID <= 0 ||
 		(kind != "group" && kind != "supergroup" && kind != "channel") {
@@ -63,10 +67,12 @@ func (a *App) enqueueChatMetadataRefresh(ctx context.Context, botID int64, chat 
 	active := str(job["state"]) == "pending" || str(job["state"]) == "running"
 	// A replay of the same Telegram command never creates another generation,
 	// including when it is delivered after an earlier generation completed.
-	oldCommand := messageID <= integer(job["request_message_id"])
+	oldCommand := !fromPanel && messageID <= integer(job["request_message_id"])
 	cooldown := !active && (oldCommand ||
 		at-max(integer(job["completed_at"]), integer(job["requested_at"])) < chatMetadataRefreshCooldown.Milliseconds())
 	if !active && !cooldown {
+		// An older panel may be reused without lowering the command replay fence.
+		messageID = max(messageID, integer(job["request_message_id"]))
 		_, err = tx.ExecContext(ctx, `UPDATE ts_bot_chat_refresh_jobs SET
 			chat_type=?,hint_url=?,requested_by=?,request_message_id=?,state='pending',attempts=0,
 			not_before=?,lease_until=0,lease_token='',requested_at=?,completed_at=0,resource_id=NULL,last_error='',updated_at=?
