@@ -22,14 +22,32 @@ var errBotTransientLeaseLost = errors.New("临时提示清理租约已变更")
 
 // Call only with a message ID returned by a successful bot send. The original
 // command/post is retained for a second guard at the actual deletion boundary.
-// A replay must neither duplicate cleanup nor extend the first ten-second due.
+// A replay must neither duplicate cleanup nor extend the first deadline.
 func (a *App) queueBotTransientCleanup(ctx context.Context, botID, chatID, messageID, sourceMessageID int64, delay time.Duration) error {
 	if botID <= 0 || chatID >= 0 || messageID <= 0 || sourceMessageID <= 0 || messageID == sourceMessageID || delay < 0 || delay >= 47*time.Hour {
 		return catalogErr(422, "临时提示消息信息无效，已阻止删除原消息。")
 	}
+	return insertBotTransientCleanup(ctx, a.DB, botID, chatID, messageID, sourceMessageID, delay)
+}
+
+// A chat_member event has no source message. A negative source equal to the
+// negated bot receipt ID explicitly identifies a bot-originated welcome, not
+// a reply. Only the successful welcome-send path may create this marker; the
+// ordinary reply enqueue API above continues to reject every non-positive
+// source. Saving this in the welcome transaction avoids a separate scheduler.
+func queueBotWelcomeCleanup(ctx context.Context, tx *sql.Tx, botID, chatID, messageID int64) error {
+	if botID <= 0 || chatID >= 0 || messageID <= 0 {
+		return catalogErr(422, "欢迎消息信息无效，已阻止自动删除。")
+	}
+	return insertBotTransientCleanup(ctx, tx, botID, chatID, messageID, -messageID, 5*time.Second)
+}
+
+func insertBotTransientCleanup(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, botID, chatID, messageID, sourceMessageID int64, delay time.Duration) error {
 	at := time.Now()
 	due := at.Add(delay).UnixMilli()
-	_, err := a.DB.ExecContext(ctx, `INSERT IGNORE INTO ts_bot_transient_messages
+	_, err := db.ExecContext(ctx, `INSERT IGNORE INTO ts_bot_transient_messages
 		(bot_id,chat_id,message_id,source_message_id,due_at,next_attempt_at,expires_at,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?)`, botID, chatID, messageID, sourceMessageID, due, due, at.Add(47*time.Hour).UnixMilli(), now(), now())
 	return err
@@ -161,7 +179,10 @@ func (a *App) claimBotTransientCleanup(ctx context.Context, botID int64) ([]Row,
 func botTransientDeleteParams(row Row) (Row, error) {
 	botID, chatID := integer(row["bot_id"]), integer(row["chat_id"])
 	messageID, sourceID := integer(row["message_id"]), integer(row["source_message_id"])
-	if botID <= 0 || chatID >= 0 || messageID <= 0 || sourceID <= 0 || messageID == sourceID {
+	// Reply receipts retain a real source ID. Bot-originated welcomes have no
+	// source message and must carry the exact paired negative receipt marker.
+	validSource := sourceID > 0 && messageID != sourceID || messageID > 0 && sourceID == -messageID
+	if botID <= 0 || chatID >= 0 || messageID <= 0 || !validSource {
 		return nil, errors.New("提示消息身份无效，已阻止删除原消息。")
 	}
 	return Row{"chat_id": chatID, "message_id": messageID}, nil

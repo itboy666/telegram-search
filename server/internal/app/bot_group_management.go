@@ -353,11 +353,11 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 		if str(chat["type"]) != "supergroup" {
 			return a.groupIssue(row, "error", "新人验证未执行：只支持超级群组。")
 		}
-		self, err := a.Telegram(ctx, "getChatMember", Row{"chat_id": chat["id"], "user_id": botID})
+		self, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chat["id"], "user_id": botID})
 		if err != nil || str(self["status"]) != "administrator" || !boolean(self["can_restrict_members"]) {
 			return a.groupIssue(row, "error", "新人验证未执行：机器人缺少限制成员权限。")
 		}
-		member, err := a.Telegram(ctx, "getChatMember", Row{"chat_id": chat["id"], "user_id": user["id"]})
+		member, err := a.telegramForBot(ctx, botID, "getChatMember", Row{"chat_id": chat["id"], "user_id": user["id"]})
 		if err != nil {
 			return a.groupIssue(row, "error", "新人验证未执行：无法读取新成员身份。")
 		}
@@ -371,7 +371,7 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 		if err != nil {
 			return err
 		}
-		_, err = a.Telegram(ctx, "restrictChatMember", Row{"chat_id": chat["id"], "user_id": user["id"], "permissions": groupPermissions(Row{}), "use_independent_chat_permissions": true, "until_date": 0})
+		_, err = a.telegramForBot(ctx, botID, "restrictChatMember", Row{"chat_id": chat["id"], "user_id": user["id"], "permissions": groupPermissions(Row{}), "use_independent_chat_permissions": true, "until_date": 0})
 		if err != nil {
 			return a.groupIssue(row, "manual_review", "限制新成员失败或结果不确定，请管理员核对该成员权限。")
 		}
@@ -400,7 +400,7 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 	var memberCount int64
 	if template == "" || strings.Contains(template, "{{member_count}}") {
 		countCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		count, countErr := a.Telegram(countCtx, "getChatMemberCount", Row{"chat_id": chat["id"]})
+		count, countErr := a.telegramForBot(countCtx, botID, "getChatMemberCount", Row{"chat_id": chat["id"]})
 		cancel()
 		if countErr == nil {
 			memberCount = integer(count["ok"])
@@ -415,16 +415,42 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 		params["text"] = text + "\n\n请在 " + str(group["join_timeout_seconds"]) + " 秒内点击按钮，前往机器人私聊完成验证。验证前暂时不能在群内发言。"
 		params["reply_markup"] = Row{"inline_keyboard": [][]Row{{{"text": "前往私聊验证", "url": "https://t.me/" + str(bot["username"]) + "?start=join_" + str(row["challenge_id"])}}}}
 	}
-	sent, err := a.Telegram(ctx, "sendMessage", params)
+	sent, err := a.telegramForBot(ctx, botID, "sendMessage", params)
 	if err != nil {
 		return a.groupIssue(row, "manual_review", "入群欢迎或验证通知发送失败或结果不确定，请管理员查看新成员状态；不会重复发送。")
+	}
+	messageID := integer(sent["message_id"])
+	if messageID <= 0 ||
+		sent["chat"] != nil && integer(object(sent["chat"])["id"]) != integer(chat["id"]) ||
+		sent["from"] != nil && integer(object(sent["from"])["id"]) != botID {
+		return a.groupIssue(row, "manual_review", "欢迎消息回执无法确认，已停止自动清理；不会重复发送。")
 	}
 	state := "pending"
 	if mode == "off" {
 		state = "welcomed"
 	}
-	_, err = a.DB.Exec("UPDATE ts_bot_join_challenges SET state=?,welcome_message_id=?,lease_until=NULL,updated_at=? WHERE id=? AND challenge_id=? AND state IN('pending','welcoming')", state, sent["message_id"], now(), row["id"], row["challenge_id"])
-	return err
+	// The HTTP request may finish as its update context is cancelled. Retain
+	// the confirmed receipt and cleanup together using a short detached store
+	// transaction. Replays keep the existing join generation and never resend.
+	store, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	tx, err := a.DB.BeginTx(store, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(store, "UPDATE ts_bot_join_challenges SET state=?,welcome_message_id=?,lease_until=NULL,updated_at=? WHERE id=? AND challenge_id=? AND state IN('pending','welcoming')", state, messageID, now(), row["id"], row["challenge_id"]); err != nil {
+		return err
+	}
+	// A leave/rejoin can replace the join row while Telegram sends the welcome.
+	// Its confirmed bot message must still be cleaned even if the UPDATE above
+	// no longer matched. Verification notices retain their usable entry button.
+	if mode == "off" {
+		if err = queueBotWelcomeCleanup(store, tx, botID, integer(chat["id"]), messageID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (a *App) JoinVerificationStart(ctx context.Context, m Row, botID int64, challenge string) error {

@@ -48,10 +48,10 @@ const defaults: Record<string, any> = {
   block_link_buttons: 0,
   block_repeats: 0,
   cleanup_service_messages: 0,
-  spam_enabled: 0,
-  spam_block_contacts: 0,
-  spam_block_checklists: 0,
-  spam_block_external_replies: 0,
+  spam_enabled: 1,
+  spam_block_contacts: 1,
+  spam_block_checklists: 1,
+  spam_block_external_replies: 1,
   spam_keywords: "",
   join_verify_mode: "off",
   join_timeout_seconds: 180,
@@ -118,17 +118,17 @@ const spamSwitches = [
   {
     key: "spam_block_contacts",
     label: "一律拦截联系人名片",
-    help: "删除普通成员发送的全部联系人名片，包括正常分享的联系人。",
+    help: "默认开启。普通成员分享联系人名片后直接删除，不发送提示，也不触发搜索；正常分享的联系人同样会被删除。",
   },
   {
     key: "spam_block_checklists",
     label: "一律拦截任务清单",
-    help: "删除普通成员发送的全部任务清单，包括正常的协作事项。",
+    help: "默认开启。删除普通成员发送的全部任务清单，包括正常的协作事项。",
   },
   {
     key: "spam_block_external_replies",
     label: "一律拦截外部引用",
-    help: "删除普通成员引用其他聊天消息的内容，包括正常的跨群引用。",
+    help: "默认开启。删除普通成员引用其他聊天消息的内容，包括正常的跨群引用。",
   },
 ];
 const spamFields = [
@@ -799,7 +799,7 @@ onMounted(load);
             <span><IosIcon name="lock" /></span>
             <div>
               <h3>垃圾信息自动删除</h3>
-              <p>识别引用引流、联系人广告与任务清单营销，减少群内干扰。</p>
+              <p>垃圾拦截默认全部开启，命中规则后静默删除当前消息。</p>
             </div>
           </div>
           <div
@@ -826,7 +826,7 @@ onMounted(load);
               aria-label="开启垃圾信息自动删除"
             />
             <p class="field-help">
-              默认结合消息形式、推广内容与引流特征判断，命中后删除当前消息，不回复搜索结果。群管理员免拦截。
+              默认开启。结合消息形式、推广内容与引流特征识别垃圾信息；命中后直接删除，不发送提示或搜索结果。群主和管理员免拦截。
             </p>
           </el-form-item>
           <div
@@ -836,7 +836,7 @@ onMounted(load);
             <div class="group-spam-heading">
               <strong>严格拦截选项</strong>
               <p class="field-help">
-                仅在自动删除开启时生效；开启某项后，该类型的正常消息也会被删除。
+                以下三项默认全部开启，仅在自动删除开启时生效；可按群调整，该类型的正常消息也会被删除。
               </p>
             </div>
             <template v-for="item in spamSwitches" :key="item.key">

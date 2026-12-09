@@ -165,15 +165,15 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "last_blocked_at"} {
-		if integer(spamRules[field]) != 0 {
-			t.Fatalf("upgrade must keep new spam rules off and diagnostics empty: %s=%v", field, spamRules[field])
+	for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies"} {
+		if integer(spamRules[field]) != 1 {
+			t.Fatalf("upgrade must enable all spam rules: %s=%v", field, spamRules[field])
 		}
 	}
-	if str(spamRules["spam_keywords"]) != "" || str(spamRules["last_block_reason"]) != "" {
+	if str(spamRules["spam_keywords"]) != "" || str(spamRules["last_block_reason"]) != "" || integer(spamRules["last_blocked_at"]) != 0 {
 		t.Fatal("upgrade must initialize empty spam keywords and diagnostics", spamRules)
 	}
-	if _, err = db.Exec("UPDATE ts_bot_groups SET spam_enabled=1,spam_block_contacts=1,spam_block_checklists=1,spam_block_external_replies=1,spam_keywords=?,last_block_reason='关键词：购买账号',last_blocked_at=876543 WHERE bot_id=1 AND chat_id=-42", "招聘代理\n购买账号"); err != nil {
+	if _, err = db.Exec("UPDATE ts_bot_groups SET spam_enabled=0,spam_block_contacts=0,spam_block_checklists=0,spam_block_external_replies=0,spam_keywords=?,last_block_reason='关键词：购买账号',last_blocked_at=876543 WHERE bot_id=1 AND chat_id=-42", "招聘代理\n购买账号"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("UPDATE ts_bot_groups SET search_enabled=0,message_max_lines=3,block_link_buttons=1,block_repeats=1,cleanup_service_messages=1,rights_checked_at=654321 WHERE bot_id=1 AND chat_id=-42"); err != nil {
@@ -196,7 +196,7 @@ func TestDatabaseUpgrade(t *testing.T) {
 		t.Fatal("repeated upgrade must preserve configured rules and fresh rights", newRules, err)
 	}
 	spamRules, err = one(db, "SELECT spam_enabled,spam_block_contacts,spam_block_checklists,spam_block_external_replies,spam_keywords,last_block_reason,last_blocked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
-	if err != nil || integer(spamRules["spam_enabled"]) != 1 || integer(spamRules["spam_block_contacts"]) != 1 || integer(spamRules["spam_block_checklists"]) != 1 || integer(spamRules["spam_block_external_replies"]) != 1 || str(spamRules["spam_keywords"]) != "招聘代理\n购买账号" || str(spamRules["last_block_reason"]) != "关键词：购买账号" || integer(spamRules["last_blocked_at"]) != 876543 {
+	if err != nil || integer(spamRules["spam_enabled"]) != 0 || integer(spamRules["spam_block_contacts"]) != 0 || integer(spamRules["spam_block_checklists"]) != 0 || integer(spamRules["spam_block_external_replies"]) != 0 || str(spamRules["spam_keywords"]) != "招聘代理\n购买账号" || str(spamRules["last_block_reason"]) != "关键词：购买账号" || integer(spamRules["last_blocked_at"]) != 876543 {
 		t.Fatal("repeated upgrade must preserve spam rules and their diagnostic history", spamRules, err)
 	}
 	var installRows, auditRows int
@@ -213,4 +213,77 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if err := db.QueryRow("SELECT password_hash FROM ts_admins WHERE username='upgrade_super'").Scan(&passwordHash); err != nil || passwordHash != "existing-hash" {
 		t.Fatalf("admin password changed: %v", err)
 	}
+}
+
+func TestGroupSpamDefaultsMigration(t *testing.T) {
+	d := installerDatabaseFixture(t)
+	ctx := context.Background()
+	connection, err := installDB(ctx, d, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = connection.ExecContext(ctx, "CREATE DATABASE `"+d.Name+"`"); err != nil {
+		connection.Close()
+		t.Fatal(err)
+	}
+	connection.Close()
+	db, err := installDB(ctx, d, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	a := appWithDatabase(installerRoot(t), d.env(), db)
+	if err = a.migrate(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Recreate the existing 026 schema where the four rules defaulted to off.
+	if _, err = db.Exec("DELETE FROM ts_schema_migrations WHERE version=?", groupSpamDefaultsMigration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("ALTER TABLE ts_bot_groups ALTER COLUMN spam_enabled SET DEFAULT 0, ALTER COLUMN spam_block_contacts SET DEFAULT 0, ALTER COLUMN spam_block_checklists SET DEFAULT 0, ALTER COLUMN spam_block_external_replies SET DEFAULT 0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.rememberSecurityGroup(1, Row{"id": -42, "title": "Existing group"}, 7); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE ts_bot_groups SET spam_keywords='垃圾推广',blocked_count=12,last_block_reason='此前删除',last_blocked_at=123456,search_enabled=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.migrate(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	assertRules := func(chatID int64, enabled int64) {
+		t.Helper()
+		group, err := one(db, "SELECT * FROM ts_bot_groups WHERE bot_id=1 AND chat_id=?", chatID)
+		if err != nil || group == nil {
+			t.Fatal("group missing", err)
+		}
+		for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies"} {
+			if integer(group[field]) != enabled {
+				t.Fatalf("chat %d: %s=%v, want %d", chatID, field, group[field], enabled)
+			}
+		}
+	}
+	assertRules(-42, 1)
+	group, err := one(db, "SELECT * FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil || str(group["spam_keywords"]) != "垃圾推广" || integer(group["blocked_count"]) != 12 || str(group["last_block_reason"]) != "此前删除" || integer(group["last_blocked_at"]) != 123456 || integer(group["search_enabled"]) != 0 {
+		t.Fatal("spam defaults migration changed unrelated settings or diagnostics", group, err)
+	}
+	if _, err = a.rememberSecurityGroup(1, Row{"id": -43, "title": "New group"}, 7); err != nil {
+		t.Fatal(err)
+	}
+	assertRules(-43, 1)
+	if _, err = db.Exec("UPDATE ts_bot_groups SET spam_enabled=0,spam_block_contacts=0,spam_block_checklists=0,spam_block_external_replies=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.migrate(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	// Rejoining must retain explicitly disabled rules, just like later upgrades.
+	if _, err = a.rememberSecurityGroup(1, Row{"id": -42, "title": "Rejoined group"}, 8); err != nil {
+		t.Fatal(err)
+	}
+	assertRules(-42, 0)
+	assertRules(-43, 1)
 }

@@ -174,8 +174,10 @@ func (a *App) groupPanelView(ctx context.Context, botID int64, group Row, page s
 	case "ads":
 		title = "广告拦截"
 		body = "广告规则：" + adLabels[str(group["ad_mode"])] + "\n转发拦截：" + groupPanelState(boolean(group["block_forwards"])) + "　媒体拦截：" + groupPanelState(boolean(group["block_media"])) + "\n链接按钮：" + groupPanelState(boolean(group["block_link_buttons"])) + "　重复消息：" + groupPanelState(boolean(group["block_repeats"])) + fmt.Sprintf("\n消息上限：%d 字 / %d 行（0 不限制）\n防刷屏：每人 10 秒 %d 条（0 关闭）", integer(group["message_max_chars"]), integer(group["message_max_lines"]), integer(group["flood_limit"]))
+		body += "\n垃圾信息自动删除：" + groupPanelState(boolean(group["spam_enabled"])) + "\n联系人名片拦截：" + groupPanelState(boolean(group["spam_enabled"]) && boolean(group["spam_block_contacts"]))
 		body += "\n\n严格预设：链接与关键词、转发、链接按钮、重复消息，最多 50 字 / 3 行。关键词仅匹配你配置的词表。可能拦截正常消息，请按群用途选择。\n群主和管理员免拦截；命中后删除该消息，不回复搜索结果。"
-		rows = append(rows, []Row{b("启用严格预设", "preset:strict", "lock"), b("关闭内容拦截", "preset:off", "settings")})
+		body += "\n垃圾信息规则在后台「群组安全」单独配置，关闭附加限制不会关闭垃圾拦截。"
+		rows = append(rows, []Row{b("启用严格预设", "preset:strict", "lock"), b("关闭附加限制", "preset:off", "settings")})
 		setting("", "ad_mode", "关闭广告", "off", "拦截链接", "links", "拦截词表", "keywords", "链接＋词表", "strict")
 		setting("转发", "block_forwards", "拦截", "1", "放行", "0")
 		setting("媒体", "block_media", "拦截", "1", "放行", "0")

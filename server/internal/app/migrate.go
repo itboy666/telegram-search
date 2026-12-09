@@ -26,6 +26,7 @@ const groupControlPanelMigration = "023_group_control_panel"
 const groupSearchToggleMigration = "024_group_search_toggle"
 const groupSpamGuardMigration = "025_group_spam_guard"
 const botUpdateQueueMigration = "026_bot_update_queue"
+const groupSpamDefaultsMigration = "027_group_spam_defaults"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
@@ -35,7 +36,7 @@ var (
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration, botUpdateQueueMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration, botUpdateQueueMigration, groupSpamDefaultsMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -116,10 +117,10 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 		},
 		"ts_bot_groups": {
 			"search_enabled":              "TINYINT UNSIGNED NOT NULL DEFAULT 1",
-			"spam_enabled":                "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"spam_block_contacts":         "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"spam_block_checklists":       "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"spam_block_external_replies": "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"spam_enabled":                "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"spam_block_contacts":         "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"spam_block_checklists":       "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"spam_block_external_replies": "TINYINT UNSIGNED NOT NULL DEFAULT 1",
 			"spam_keywords":               "VARCHAR(2000) NOT NULL DEFAULT ''",
 			"last_block_reason":           "VARCHAR(255) NOT NULL DEFAULT ''",
 			"last_blocked_at":             "BIGINT UNSIGNED NOT NULL DEFAULT 0",
@@ -174,6 +175,17 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS ts_link_locks(url_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY) ENGINE=InnoDB"); err != nil {
 		return err
 	}
+	var spamDefaultsApplied bool
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ts_schema_migrations WHERE version=?)", groupSpamDefaultsMigration).Scan(&spamDefaultsApplied); err != nil {
+		return err
+	}
+	if !spamDefaultsApplied {
+		// MySQL DDL commits implicitly, so update defaults before the transaction
+		// that enables existing groups and records the one-time migration below.
+		if _, err := conn.ExecContext(ctx, "ALTER TABLE ts_bot_groups ALTER COLUMN spam_enabled SET DEFAULT 1, ALTER COLUMN spam_block_contacts SET DEFAULT 1, ALTER COLUMN spam_block_checklists SET DEFAULT 1, ALTER COLUMN spam_block_external_replies SET DEFAULT 1"); err != nil {
+			return err
+		}
+	}
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -219,6 +231,19 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 				// Recheck actual Telegram rights on the next request. A previous
 				// false can_send_welcome_messages flag must not keep a group blocked.
 				if _, e = tx.ExecContext(ctx, "UPDATE ts_bot_groups SET rights_checked_at=0"); e != nil {
+					return e
+				}
+			}
+		}
+		if version == groupSpamDefaultsMigration {
+			inserted, e := result.RowsAffected()
+			if e != nil {
+				return e
+			}
+			if inserted > 0 {
+				// Apply the requested defaults to existing groups once. Future
+				// upgrades must preserve rules that an administrator turns off.
+				if _, e = tx.ExecContext(ctx, "UPDATE ts_bot_groups SET spam_enabled=1,spam_block_contacts=1,spam_block_checklists=1,spam_block_external_replies=1"); e != nil {
 					return e
 				}
 			}

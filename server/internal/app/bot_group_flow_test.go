@@ -79,6 +79,7 @@ func newBotGroupFixture(t *testing.T, chatType string, thread int64) *botGroupFi
 		_, _ = a.DB.Exec("DELETE FROM ts_bot_sessions WHERE chat_id=?", chatID)
 		_, _ = a.DB.Exec("DELETE FROM ts_bot_verifications WHERE bot_id=? AND chat_id=?", botID, chatID)
 		_, _ = a.DB.Exec("DELETE FROM ts_bot_join_challenges WHERE bot_id=? AND chat_id=?", botID, chatID)
+		_, _ = a.DB.Exec("DELETE FROM ts_bot_transient_messages WHERE bot_id=? AND chat_id=?", botID, chatID)
 		_, _ = a.DB.Exec("DELETE FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, chatID)
 		_, _ = a.DB.Exec("DELETE FROM ts_search_logs WHERE query=?", f.keyword)
 		if f.userID > 0 {

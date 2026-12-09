@@ -772,7 +772,7 @@ func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 }
 
 // Management commands bypass search length/ad rules so administrators can
-// configure a group. They must still pass the opt-in spam guard; otherwise
+// configure a group. They must still pass the group's spam guard; otherwise
 // prepending /update or /add would leave an advertisement visible forever.
 func (a *App) moderateGroupSpam(ctx context.Context, m Row, botID int64) (bool, error) {
 	return a.moderateGroupContent(ctx, m, botID, true)
