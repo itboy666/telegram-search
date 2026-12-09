@@ -11,38 +11,16 @@ import (
 const groupRightsCacheSeconds = 60
 
 // Telegram reports administrator privileges separately from its member status.
-// Channel-only privileges and the anonymous administrator setting do not apply.
-func groupAdminMissingRights(chat, member Row) []string {
+// Group search only depends on the three moderation actions this bot provides:
+// deleting messages, restricting members, and pinning messages.
+func groupAdminMissingRights(_ Row, member Row) []string {
 	if str(member["status"]) != "administrator" {
 		return []string{"管理员身份"}
 	}
 	required := []struct{ field, label string }{
-		{"can_manage_chat", "管理群组"},
-		{"can_change_info", "修改群资料"},
 		{"can_delete_messages", "删除消息"},
 		{"can_restrict_members", "封禁或限制成员"},
-		{"can_invite_users", "邀请成员"},
 		{"can_pin_messages", "置顶消息"},
-		{"can_manage_video_chats", "管理视频聊天"},
-		{"can_promote_members", "添加管理员"},
-	}
-	if boolean(chat["is_forum"]) {
-		required = append(required, struct{ field, label string }{"can_manage_topics", "管理话题"})
-	}
-	// These flags are only applicable when Telegram exposes the corresponding
-	// capabilities for this chat. Older/basic groups do not have every feature.
-	// can_send_welcome_messages controls Telegram's native welcome messages;
-	// it may be locked off by Telegram and is not needed for search or our
-	// ordinary sendMessage-based welcomes. Never use it as an admission gate.
-	for _, right := range []struct{ field, label string }{
-		{"can_manage_tags", "管理成员标签"},
-		{"can_post_stories", "发布快拍"},
-		{"can_edit_stories", "编辑快拍"},
-		{"can_delete_stories", "删除快拍"},
-	} {
-		if _, available := member[right.field]; available {
-			required = append(required, right)
-		}
 	}
 	var missing []string
 	for _, right := range required {
@@ -54,11 +32,26 @@ func groupAdminMissingRights(chat, member Row) []string {
 }
 
 func groupRightsMessage(missing string) string {
-	text := "群搜索暂未开启。请群主或管理员将机器人设为管理员，并开启全部适用的群管理权限，包括移除或限制成员、删除消息、修改群资料等。"
+	text := "群搜索暂未开启。请群主或管理员将机器人设为管理员，并授予删除消息、封禁成员、置顶消息这三项权限。无需授予添加管理员、修改群资料、管理视频聊天或其他管理权限。"
 	if missing != "" {
 		text += "\n缺少权限：" + missing
 	}
-	return text + "\n机器人以管理员身份发送消息、编辑自身消息；群组没有单独的“编辑他人消息”权限。\n授权后请在群内重新检查权限。"
+	return text + "\n授权后请在群内重新检查权限。"
+}
+
+// Previous releases required unrelated administrator rights. Force those
+// cached denials through one live Telegram check after upgrading so old groups
+// become searchable without waiting for the normal cache timeout.
+func groupRightsCacheNeedsRefresh(missing string) bool {
+	for _, obsolete := range []string{
+		"管理欢迎消息", "管理群组", "修改群资料", "邀请成员", "管理视频聊天",
+		"添加管理员", "管理话题", "管理成员标签", "发布快拍", "编辑快拍", "删除快拍",
+	} {
+		if strings.Contains(missing, obsolete) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) saveGroupSearchPermissions(botID int64, chat, member Row) ([]string, error) {
@@ -114,11 +107,7 @@ func (a *App) requireGroupSearchPermissions(ctx context.Context, botID int64, ch
 	}
 	checked := integer(group["rights_checked_at"])
 	age := time.Now().Unix() - checked
-	// Older releases cached a denial for the unrelated native welcome right.
-	// Revalidate those entries live once after upgrading instead of making an
-	// already-authorized group wait for the old cache to expire.
-	legacyWelcomeDenial := strings.Contains(str(group["missing_rights"]), "管理欢迎消息")
-	if checked > 0 && age >= 0 && age < groupRightsCacheSeconds && !legacyWelcomeDenial {
+	if checked > 0 && age >= 0 && age < groupRightsCacheSeconds && !groupRightsCacheNeedsRefresh(str(group["missing_rights"])) {
 		if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
 			return nil
 		}

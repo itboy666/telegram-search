@@ -652,7 +652,7 @@ func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 	} else if !joined && groupPresent(member) && boolean(group["search_ready"]) != (len(missing) == 0) {
 		text := groupRightsMessage(strings.Join(missing, "、"))
 		if len(missing) == 0 {
-			text = "✅ 管理员权限已完整授权，群搜索已开启。直接发送关键词即可搜索。"
+			text = "✅ 删除消息、封禁成员、置顶消息权限已确认，群搜索已开启。直接发送关键词即可搜索。"
 		}
 		if !groupSearchEnabled(group) {
 			text = "本群搜索开关已关闭。权限变化不会自动开启搜索，群管理功能继续生效。"

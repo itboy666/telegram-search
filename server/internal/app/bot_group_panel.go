@@ -62,7 +62,7 @@ func (a *App) botGroupStart(ctx context.Context, m Row, botID int64) error {
 	if err != nil {
 		return err
 	}
-	status := "请授权机器人为管理员，再点击「重新检查权限」。"
+	status := "请将机器人设为管理员，并授予删除消息、封禁成员、置顶消息这三项权限，再点击「重新检查权限」。"
 	if !groupSearchEnabled(group) {
 		status = "群搜索已关闭。管理员可点击「开启群搜索」恢复；群管理功能继续生效。"
 	} else if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {

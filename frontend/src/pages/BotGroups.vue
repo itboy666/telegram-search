@@ -314,7 +314,7 @@ onMounted(load);
         <div>
           <strong>统一管理，按群设置</strong>
           <p>
-            群搜索需要将机器人设为管理员，并开启适用的群管理权限；客户端锁定的“发送问候语”不影响搜索。
+            群搜索需要将机器人设为管理员，并授予删除消息、封禁成员、置顶消息这三项权限；不需要开启其他管理权限。
             群主、当前管理员及仍在群内的机器人邀请人可以使用
             <code>/groupsettings</code> 配置本群。
           </p>
@@ -564,7 +564,7 @@ onMounted(load);
       <el-alert
         v-if="read('search_ready') && Number(current.search_ready) !== 1"
         title="群搜索暂不可用"
-        description="请在 Telegram 群中将机器人设置为管理员，开启适用的管理员权限，再点击管理面板的“重新检查权限”；客户端锁定的“发送问候语”不影响搜索。"
+        description="请在 Telegram 群中将机器人设置为管理员，并授予删除消息、封禁成员、置顶消息这三项权限，再点击管理面板的“重新检查权限”。其他管理员权限不需要开启。"
         type="warning"
         :closable="false"
         show-icon

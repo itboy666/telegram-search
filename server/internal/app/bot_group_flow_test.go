@@ -185,7 +185,7 @@ func assertBotGroupWelcome(t *testing.T, text string, ready bool) {
 	if ready {
 		requiredText = append(requiredText, "群搜索已开启", "直接发送关键词即可搜索", "回复对应消息")
 	} else {
-		requiredText = append(requiredText, "群搜索暂未开启", "将机器人设为管理员", "全部适用的群管理权限")
+		requiredText = append(requiredText, "群搜索暂未开启", "将机器人设为管理员", "删除消息、封禁成员、置顶消息")
 	}
 	for _, required := range requiredText {
 		if !strings.Contains(text, required) {
@@ -217,7 +217,7 @@ func TestBotGroupSearchWelcome(t *testing.T) {
 	}
 }
 
-func TestBotGroupSearchRequiresFullAdminRights(t *testing.T) {
+func TestBotGroupSearchRequiresOnlyModerationRights(t *testing.T) {
 	bot := Row{"id": 1}
 	for _, chat := range []Row{{"type": "group"}, {"type": "supergroup"}, {"type": "supergroup", "is_forum": true}} {
 		member := fullGroupBotMember(bot, "administrator")
@@ -227,17 +227,22 @@ func TestBotGroupSearchRequiresFullAdminRights(t *testing.T) {
 		if missing := groupAdminMissingRights(chat, fullGroupBotMember(bot, "member")); len(missing) == 0 {
 			t.Fatal("ordinary group member satisfies administrator requirement")
 		}
-		for _, right := range []string{"can_manage_chat", "can_delete_messages", "can_manage_video_chats",
-			"can_restrict_members", "can_promote_members", "can_change_info", "can_invite_users", "can_pin_messages",
-			"can_manage_tags", "can_post_stories", "can_edit_stories", "can_delete_stories"} {
+		for _, right := range []string{"can_delete_messages", "can_restrict_members", "can_pin_messages"} {
 			incomplete := catalogMerge(member, Row{right: false})
-			if missing := groupAdminMissingRights(chat, incomplete); len(missing) == 0 {
-				t.Fatalf("administrator without %s was accepted in %v", right, chat)
+			if missing := groupAdminMissingRights(chat, incomplete); !strings.Contains(strings.Join(missing, "、"), map[string]string{
+				"can_delete_messages": "删除消息",
+				"can_restrict_members": "封禁或限制成员",
+				"can_pin_messages": "置顶消息",
+			}[right]) {
+				t.Fatalf("administrator without %s was accepted or diagnostic was unclear in %v: %v", right, chat, missing)
 			}
 		}
-		member["can_manage_topics"] = false
-		if missing := groupAdminMissingRights(chat, member); (len(missing) > 0) != boolean(chat["is_forum"]) {
-			t.Fatalf("topic permission does not match group type: %v, %v", chat, missing)
+		for _, right := range []string{"can_manage_chat", "can_manage_video_chats", "can_promote_members", "can_change_info", "can_invite_users",
+			"can_manage_tags", "can_post_stories", "can_edit_stories", "can_delete_stories", "can_manage_topics", "can_send_welcome_messages"} {
+			incomplete := catalogMerge(member, Row{right: false})
+			if missing := groupAdminMissingRights(chat, incomplete); len(missing) != 0 {
+				t.Fatalf("unneeded permission %s still blocks search in %v: %v", right, chat, missing)
+			}
 		}
 	}
 }
@@ -519,13 +524,15 @@ func TestBotGroupSearchSuspendsAndRecoversWithPermissions(t *testing.T) {
 		}})
 		f.calls = nil
 	}
-	replaceRights(catalogMerge(fullGroupBotMember(f.bot, "administrator"), Row{"can_invite_users": false}))
-	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/search " + f.keyword})})
-	if count, err := cCount(f.a.DB, "SELECT COUNT(*) FROM ts_bot_sessions WHERE chat_id=?", f.chat["id"]); err != nil || count != 0 {
-		t.Fatal("incomplete administrator performed a search", count, err)
+	moderationMember := Row{
+		"status": "administrator", "user": Row{"id": f.bot["id"], "is_bot": true},
+		"can_delete_messages": true, "can_restrict_members": true, "can_pin_messages": true,
 	}
-	replaceRights(fullGroupBotMember(f.bot, "administrator"))
-	f.update(Row{"message": f.message()})
+	replaceRights(moderationMember)
+	f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/search " + f.keyword})})
+	if count, err := cCount(f.a.DB, "SELECT COUNT(*) FROM ts_bot_sessions WHERE chat_id=?", f.chat["id"]); err != nil || count != 1 {
+		t.Fatal("unneeded administrator rights blocked search", count, err)
+	}
 	if len(f.calls) == 0 {
 		t.Fatal("restored administrator rights did not allow search")
 	}
@@ -533,7 +540,7 @@ func TestBotGroupSearchSuspendsAndRecoversWithPermissions(t *testing.T) {
 	session := f.session()
 	// Revocation must stop page turns as well as fresh search, including when
 	// the original result's search session would otherwise still be valid.
-	replaceRights(catalogMerge(fullGroupBotMember(f.bot, "administrator"), Row{"can_pin_messages": false}))
+	replaceRights(catalogMerge(moderationMember, Row{"can_pin_messages": false}))
 	f.update(Row{"callback_query": Row{
 		"id": "permission-revoked-fixture", "data": "s:" + str(session["id"]) + ":1:p2",
 		"from": f.from, "message": Row{"chat": f.chat, "message_id": session["message_id"], "message_thread_id": f.thread},
@@ -542,13 +549,13 @@ func TestBotGroupSearchSuspendsAndRecoversWithPermissions(t *testing.T) {
 		!boolean(object(f.calls[0]["params"])["show_alert"]) || integer(f.session()["revision"]) != 1 {
 		t.Fatal("search page was not locked after a bot administrator permission was revoked")
 	}
-	replaceRights(fullGroupBotMember(f.bot, "administrator"))
+	replaceRights(moderationMember)
 	f.update(Row{"callback_query": Row{
 		"id": "permission-restored-fixture", "data": "s:" + str(session["id"]) + ":1:p2",
 		"from": f.from, "message": Row{"chat": f.chat, "message_id": session["message_id"], "message_thread_id": f.thread},
 	}})
 	if integer(f.session()["revision"]) != 2 || integer(f.session()["page"]) != 2 {
-		t.Fatal("search did not recover after full administrator permission was restored")
+		t.Fatal("search did not recover after the three moderation permissions were restored")
 	}
 }
 

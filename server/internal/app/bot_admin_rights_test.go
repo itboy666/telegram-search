@@ -15,8 +15,21 @@ func TestBotDefaultAdministratorRightsMatchChatCapabilities(t *testing.T) {
 	if boolean(group["can_send_welcome_messages"]) {
 		t.Fatal("default rights request the unrelated native welcome feature")
 	}
-	// The proposed permissions must satisfy the actual admission checks, for
-	// both ordinary groups and supergroups with topics enabled.
+	for _, key := range []string{"can_delete_messages", "can_restrict_members", "can_pin_messages"} {
+		if !boolean(group[key]) {
+			t.Fatalf("group invitation must request the moderation right %s", key)
+		}
+	}
+	for key, value := range group {
+		// Telegram implies basic chat-management access whenever one of the
+		// scoped admin rights is active; no additional management scopes are
+		// requested.
+		if boolean(value) && key != "can_manage_chat" && key != "can_delete_messages" && key != "can_restrict_members" && key != "can_pin_messages" {
+			t.Fatalf("group invitation requests an unnecessary permission %s", key)
+		}
+	}
+	// The three moderation rights satisfy the admission check for groups,
+	// supergroups, and forum-enabled supergroups.
 	for _, chat := range []Row{{"type": "group"}, {"type": "supergroup", "is_forum": true}} {
 		member := catalogMerge(group, Row{"status": "administrator"})
 		if missing := groupAdminMissingRights(chat, member); len(missing) != 0 {
@@ -58,14 +71,18 @@ func TestBotGroupAuthorizationURL(t *testing.T) {
 	}
 	// The official + separators decode as spaces in a conventional URL query.
 	rights := strings.Fields(u.Query().Get("admin"))
-	for _, key := range []string{"change_info", "delete_messages", "restrict_members", "invite_users", "pin_messages", "manage_topics", "promote_members", "manage_video_chats", "manage_chat", "post_stories", "edit_stories", "delete_stories", "manage_tags"} {
+	wantRights := []string{"delete_messages", "restrict_members", "pin_messages"}
+	for _, key := range wantRights {
 		if !slices.Contains(rights, key) {
 			t.Fatalf("invitation omits supported group permission %s", key)
 		}
 	}
-	for _, key := range []string{"post_messages", "edit_messages", "manage_direct_messages", "send_welcome_messages", "anonymous"} {
+	if !slices.Equal(rights, wantRights) {
+		t.Fatalf("invitation requests more than the three moderation permissions: %v", rights)
+	}
+	for _, key := range []string{"change_info", "invite_users", "manage_topics", "promote_members", "manage_video_chats", "manage_chat", "post_stories", "edit_stories", "delete_stories", "manage_tags", "post_messages", "edit_messages", "manage_direct_messages", "send_welcome_messages", "anonymous"} {
 		if slices.Contains(rights, key) {
-			t.Fatalf("invitation requests unrelated permission %s", key)
+			t.Fatalf("invitation requests an unnecessary permission %s", key)
 		}
 	}
 	for _, username := range []string{"", "@", "bot?start=evil", "bot/path", "bot&admin=x", strings.Repeat("x", 33)} {
@@ -96,7 +113,7 @@ func TestBotGroupNativeWelcomeRightDoesNotBlockSearch(t *testing.T) {
 	}
 }
 
-func TestBotGroupWelcomePermissionCacheUpgrade(t *testing.T) {
+func TestBotGroupLegacyPermissionCacheUpgrade(t *testing.T) {
 	f := newBotGroupFixture(t, "supergroup", 0)
 	botID := integer(f.bot["id"])
 	if _, err := f.a.rememberSecurityGroup(botID, f.chat, 0); err != nil {
@@ -111,7 +128,7 @@ func TestBotGroupWelcomePermissionCacheUpgrade(t *testing.T) {
 		}
 		f.calls = nil
 	}
-	cacheDenial("管理欢迎消息")
+	cacheDenial("添加管理员")
 	if err := f.a.requireGroupSearchPermissions(context.Background(), botID, f.chat); err != nil {
 		t.Fatal("legacy denial was not refreshed immediately", err)
 	}

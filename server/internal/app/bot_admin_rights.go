@@ -20,11 +20,7 @@ func botGroupAuthorizationURL(username string) string {
 			return ""
 		}
 	}
-	rights := []string{
-		"change_info", "delete_messages", "restrict_members", "invite_users",
-		"pin_messages", "manage_topics", "promote_members", "manage_video_chats",
-		"manage_chat", "post_stories", "edit_stories", "delete_stories", "manage_tags",
-	}
+	rights := []string{"delete_messages", "restrict_members", "pin_messages"}
 	return "https://t.me/" + username + "?startgroup=manage&admin=" + strings.Join(rights, "+")
 }
 
@@ -35,15 +31,15 @@ func botDefaultAdministratorRights(forChannels bool) Row {
 	rights := Row{
 		"is_anonymous":              false,
 		"can_manage_chat":           true,
-		"can_delete_messages":       !forChannels,
-		"can_manage_video_chats":    !forChannels,
-		"can_restrict_members":      !forChannels,
-		"can_promote_members":       !forChannels,
-		"can_change_info":           !forChannels,
-		"can_invite_users":          !forChannels,
-		"can_post_stories":          !forChannels,
-		"can_edit_stories":          !forChannels,
-		"can_delete_stories":        !forChannels,
+		"can_delete_messages":       false,
+		"can_manage_video_chats":    false,
+		"can_restrict_members":      false,
+		"can_promote_members":       false,
+		"can_change_info":           false,
+		"can_invite_users":          false,
+		"can_post_stories":          false,
+		"can_edit_stories":          false,
+		"can_delete_stories":        false,
 		"can_send_welcome_messages": false,
 	}
 	if forChannels {
@@ -51,9 +47,15 @@ func botDefaultAdministratorRights(forChannels bool) Row {
 		rights["can_edit_messages"] = true
 		rights["can_manage_direct_messages"] = false
 	} else {
+		// Telegram treats can_manage_chat as implied whenever another
+		// administrator right is granted; the three scoped rights below are
+		// the only additional group capabilities requested.
+		rights["can_manage_chat"] = true
+		rights["can_delete_messages"] = true
+		rights["can_restrict_members"] = true
 		rights["can_pin_messages"] = true
-		rights["can_manage_topics"] = true
-		rights["can_manage_tags"] = true
+		rights["can_manage_topics"] = false
+		rights["can_manage_tags"] = false
 	}
 	return rights
 }
