@@ -138,6 +138,9 @@ func groupMessageReason(m, group Row) string {
 	if boolean(group["block_link_buttons"]) && groupMessageHasLinkButtons(m) {
 		return "外链按钮消息"
 	}
+	if reason := groupSpamReason(m, group); reason != "" {
+		return reason
+	}
 	return securityAdReason(m, group)
 }
 
@@ -166,6 +169,9 @@ func (a *App) groupIssue(row Row, state, message string) error {
 	return err
 }
 func (a *App) checkGroupCapabilities(ctx context.Context, group, values Row) error {
+	if groupSearchOnlyChange(group, values) {
+		return nil
+	}
 	merged := catalogMerge(group, values)
 	needsDelete := groupContentModerationEnabled(merged) || boolean(merged["cleanup_service_messages"])
 	needsRestrict := str(merged["join_verify_mode"]) != "" && str(merged["join_verify_mode"]) != "off"

@@ -205,7 +205,7 @@ func TestBotGroupSearchWelcome(t *testing.T) {
 	for _, status := range []string{"member", "administrator"} {
 		t.Run(status, func(t *testing.T) {
 			missing := groupAdminMissingRights(Row{"type": "supergroup"}, fullGroupBotMember(Row{"id": 1}, status))
-			text := groupSearchWelcome(missing)
+			text := groupSearchWelcome(missing, true)
 			assertBotGroupWelcome(t, text, status == "administrator")
 			for _, permission := range missing {
 				if !strings.Contains(text, permission) {
@@ -258,7 +258,7 @@ func TestBotGroupPersonalCommandsAndMenuIsolation(t *testing.T) {
 				t.Fatal("private recharge did not open", err)
 			}
 			f.calls = nil
-			for _, command := range []string{"account", "wallet", "recharge", "cancel", "login", "add", "submit"} {
+			for _, command := range []string{"account", "wallet", "recharge", "cancel", "login"} {
 				for _, suffix := range []string{"", "@" + str(f.bot["username"])} {
 					f.update(Row{"message": catalogMerge(f.message(), Row{"text": "/" + command + suffix})})
 				}

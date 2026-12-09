@@ -14,7 +14,7 @@ func groupContentModerationEnabled(group Row) bool {
 		integer(group["flood_limit"]) > 0 || integer(group["message_max_chars"]) > 0 ||
 		integer(group["message_max_lines"]) > 0 || boolean(group["block_media"]) ||
 		boolean(group["block_forwards"]) || boolean(group["block_link_buttons"]) ||
-		boolean(group["block_repeats"])
+		boolean(group["block_repeats"]) || boolean(group["spam_enabled"])
 }
 
 func groupMessageLines(text string) int {
@@ -29,9 +29,8 @@ func groupMessageLines(text string) int {
 }
 
 func groupMessageHasLinkButtons(message Row) bool {
-	for _, line := range array(object(message["reply_markup"])["inline_keyboard"]) {
-		for _, raw := range array(line) {
-			button := object(raw)
+	for _, line := range rowsOfRows(object(message["reply_markup"])["inline_keyboard"]) {
+		for _, button := range line {
 			if strings.TrimSpace(str(button["url"])) != "" ||
 				strings.TrimSpace(str(object(button["login_url"])["url"])) != "" ||
 				strings.TrimSpace(str(object(button["web_app"])["url"])) != "" {

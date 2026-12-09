@@ -56,7 +56,7 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if _, err = db.Exec("INSERT INTO ts_bot_groups(bot_id,chat_id,title,ad_keywords,allow_domains,welcome_enabled,welcome_template,created_at,updated_at) VALUES(1,-42,'Upgrade test','','',0,?,?,?)", "自定义欢迎 {{mention}}", now(), now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("ALTER TABLE ts_bot_groups DROP COLUMN message_max_lines, DROP COLUMN block_link_buttons, DROP COLUMN block_repeats, DROP COLUMN cleanup_service_messages"); err != nil {
+	if _, err = db.Exec("ALTER TABLE ts_bot_groups DROP COLUMN search_enabled, DROP COLUMN message_max_lines, DROP COLUMN block_link_buttons, DROP COLUMN block_repeats, DROP COLUMN cleanup_service_messages, DROP COLUMN spam_enabled, DROP COLUMN spam_block_contacts, DROP COLUMN spam_block_checklists, DROP COLUMN spam_block_external_replies, DROP COLUMN spam_keywords, DROP COLUMN last_block_reason, DROP COLUMN last_blocked_at"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("UPDATE ts_bot_groups SET rights_checked_at=123456,missing_rights='管理欢迎消息'"); err != nil {
@@ -141,21 +141,42 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if _, err := db.Exec("UPDATE ts_resource_search_state SET last_resource_id=17 WHERE id=1"); err != nil {
 		t.Fatal(err)
 	}
-	var welcomeEnabled, searchReady bool
+	var welcomeEnabled, searchReady, searchEnabled bool
 	var welcomeTemplate string
-	if err := db.QueryRow("SELECT welcome_enabled,welcome_template,search_ready FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate, &searchReady); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" || searchReady {
+	if err := db.QueryRow("SELECT welcome_enabled,welcome_template,search_ready,search_enabled FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled, &welcomeTemplate, &searchReady, &searchEnabled); err != nil || !welcomeEnabled || welcomeTemplate != "自定义欢迎 {{mention}}" || searchReady || !searchEnabled {
 		t.Fatalf("upgrade should enable group welcome while retaining its customized template: %t, %q, %v", welcomeEnabled, welcomeTemplate, err)
 	}
-	newRules, err := one(db, "SELECT message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	newRules, err := one(db, "SELECT search_enabled,message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for key, value := range newRules {
+		if key == "search_enabled" {
+			if integer(value) != 1 {
+				t.Fatalf("new group search setting must default to enabled: %v", value)
+			}
+			continue
+		}
 		if integer(value) != 0 {
 			t.Fatalf("upgrade must leave new moderation off and expire stale rights: %s=%v", key, value)
 		}
 	}
-	if _, err = db.Exec("UPDATE ts_bot_groups SET message_max_lines=3,block_link_buttons=1,block_repeats=1,cleanup_service_messages=1,rights_checked_at=654321 WHERE bot_id=1 AND chat_id=-42"); err != nil {
+	spamRules, err := one(db, "SELECT spam_enabled,spam_block_contacts,spam_block_checklists,spam_block_external_replies,spam_keywords,last_block_reason,last_blocked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "last_blocked_at"} {
+		if integer(spamRules[field]) != 0 {
+			t.Fatalf("upgrade must keep new spam rules off and diagnostics empty: %s=%v", field, spamRules[field])
+		}
+	}
+	if str(spamRules["spam_keywords"]) != "" || str(spamRules["last_block_reason"]) != "" {
+		t.Fatal("upgrade must initialize empty spam keywords and diagnostics", spamRules)
+	}
+	if _, err = db.Exec("UPDATE ts_bot_groups SET spam_enabled=1,spam_block_contacts=1,spam_block_checklists=1,spam_block_external_replies=1,spam_keywords=?,last_block_reason='关键词：购买账号',last_blocked_at=876543 WHERE bot_id=1 AND chat_id=-42", "招聘代理\n购买账号"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE ts_bot_groups SET search_enabled=0,message_max_lines=3,block_link_buttons=1,block_repeats=1,cleanup_service_messages=1,rights_checked_at=654321 WHERE bot_id=1 AND chat_id=-42"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec("UPDATE ts_bot_groups SET welcome_enabled=0 WHERE bot_id=1 AND chat_id=-42"); err != nil {
@@ -170,9 +191,13 @@ func TestDatabaseUpgrade(t *testing.T) {
 	if err := db.QueryRow("SELECT welcome_enabled FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42").Scan(&welcomeEnabled); err != nil || welcomeEnabled {
 		t.Fatalf("subsequent migration must retain explicit welcome settings: %t, %v", welcomeEnabled, err)
 	}
-	newRules, err = one(db, "SELECT message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
-	if err != nil || integer(newRules["message_max_lines"]) != 3 || integer(newRules["block_link_buttons"]) != 1 || integer(newRules["block_repeats"]) != 1 || integer(newRules["cleanup_service_messages"]) != 1 || integer(newRules["rights_checked_at"]) != 654321 {
+	newRules, err = one(db, "SELECT search_enabled,message_max_lines,block_link_buttons,block_repeats,cleanup_service_messages,rights_checked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil || integer(newRules["search_enabled"]) != 0 || integer(newRules["message_max_lines"]) != 3 || integer(newRules["block_link_buttons"]) != 1 || integer(newRules["block_repeats"]) != 1 || integer(newRules["cleanup_service_messages"]) != 1 || integer(newRules["rights_checked_at"]) != 654321 {
 		t.Fatal("repeated upgrade must preserve configured rules and fresh rights", newRules, err)
+	}
+	spamRules, err = one(db, "SELECT spam_enabled,spam_block_contacts,spam_block_checklists,spam_block_external_replies,spam_keywords,last_block_reason,last_blocked_at FROM ts_bot_groups WHERE bot_id=1 AND chat_id=-42")
+	if err != nil || integer(spamRules["spam_enabled"]) != 1 || integer(spamRules["spam_block_contacts"]) != 1 || integer(spamRules["spam_block_checklists"]) != 1 || integer(spamRules["spam_block_external_replies"]) != 1 || str(spamRules["spam_keywords"]) != "招聘代理\n购买账号" || str(spamRules["last_block_reason"]) != "关键词：购买账号" || integer(spamRules["last_blocked_at"]) != 876543 {
+		t.Fatal("repeated upgrade must preserve spam rules and their diagnostic history", spamRules, err)
 	}
 	var installRows, auditRows int
 	var siteName, passwordHash string

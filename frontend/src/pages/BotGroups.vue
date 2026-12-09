@@ -35,6 +35,7 @@ const errorSummary = ref<HTMLElement>();
 const current = ref<Record<string, any>>({});
 const baseline = ref("");
 const defaults: Record<string, any> = {
+  search_enabled: 1,
   verify_mode: "inherit",
   ad_mode: "off",
   ad_keywords: "",
@@ -47,6 +48,11 @@ const defaults: Record<string, any> = {
   block_link_buttons: 0,
   block_repeats: 0,
   cleanup_service_messages: 0,
+  spam_enabled: 0,
+  spam_block_contacts: 0,
+  spam_block_checklists: 0,
+  spam_block_external_replies: 0,
+  spam_keywords: "",
   join_verify_mode: "off",
   join_timeout_seconds: 180,
   join_max_attempts: 3,
@@ -61,6 +67,7 @@ const labels: Record<string, string> = {
   updated_by: "最近配置的 Telegram 用户 ID",
   status: "机器人群身份",
   search_ready: "搜索授权",
+  search_enabled: "群搜索开关",
   missing_rights: "待补充权限",
   rights_checked_at: "最近权限检查",
   can_delete: "删除消息权限",
@@ -70,6 +77,7 @@ const labels: Record<string, string> = {
   updated_at: "最近更新",
 };
 const firstFields = [
+  "search_enabled",
   "verify_mode",
   "ad_mode",
   "ad_keywords",
@@ -106,8 +114,36 @@ const joinFields = [
   "join_max_attempts",
   "join_failure_action",
 ];
+const spamSwitches = [
+  {
+    key: "spam_block_contacts",
+    label: "一律拦截联系人名片",
+    help: "删除普通成员发送的全部联系人名片，包括正常分享的联系人。",
+  },
+  {
+    key: "spam_block_checklists",
+    label: "一律拦截任务清单",
+    help: "删除普通成员发送的全部任务清单，包括正常的协作事项。",
+  },
+  {
+    key: "spam_block_external_replies",
+    label: "一律拦截外部引用",
+    help: "删除普通成员引用其他聊天消息的内容，包括正常的跨群引用。",
+  },
+];
+const spamFields = [
+  "spam_enabled",
+  "spam_keywords",
+  ...spamSwitches.map((item) => item.key),
+  "last_block_reason",
+  "last_blocked_at",
+];
 const hasMessageFields = computed(() => firstFields.some(read));
 const hasJoinFields = computed(() => joinFields.some(read));
+const hasSpamFields = computed(() => spamFields.some(read));
+const spamControlsInactive = computed(
+  () => read("spam_enabled") && Number(form.spam_enabled) !== 1,
+);
 const canSave = computed(() => Object.keys(form).some(write));
 const joinEnabled = computed(
   () => form.join_verify_mode && form.join_verify_mode !== "off",
@@ -128,6 +164,15 @@ function groupFact(row: Record<string, any>, key: string) {
       return groupIdentity[value] || value || "—";
     case "search_ready":
       return Number(value) === 1 ? "上次检查已授权" : "搜索暂不可用";
+    case "search_enabled":
+    case "spam_enabled":
+      return Number(value) === 1 ? "已开启" : "已关闭";
+    case "last_block_reason":
+      return value || "暂无删除记录";
+    case "last_blocked_at":
+      return Number(value) > 0
+        ? rightsTimeFormat.format(new Date(Number(value) * 1000))
+        : "暂无删除记录";
     case "missing_rights":
       return value || "—";
     case "rights_checked_at":
@@ -293,6 +338,19 @@ onMounted(load);
           min-width="160"
         />
         <el-table-column
+          v-if="read('search_enabled')"
+          label="群搜索"
+          min-width="110"
+        >
+          <template #default="{ row }">
+            <el-tag
+              :type="Number(row.search_enabled) === 1 ? 'success' : 'info'"
+              effect="plain"
+              >{{ groupFact(row, "search_enabled") }}</el-tag
+            >
+          </template>
+        </el-table-column>
+        <el-table-column
           v-if="read('search_ready') || read('missing_rights')"
           label="搜索授权"
           min-width="176"
@@ -357,6 +415,28 @@ onMounted(load);
           }}</template></el-table-column
         >
         <el-table-column
+          v-if="read('spam_enabled') || read('last_block_reason')"
+          label="垃圾信息自动删除"
+          min-width="180"
+        >
+          <template #default="{ row }">
+            <div class="group-search-rights">
+              <el-tag
+                v-if="read('spam_enabled')"
+                :type="Number(row.spam_enabled) === 1 ? 'success' : 'info'"
+                effect="plain"
+                >{{ groupFact(row, "spam_enabled") }}</el-tag
+              >
+              <span
+                v-if="read('last_block_reason')"
+                class="group-rights-summary"
+                :title="groupFact(row, 'last_block_reason')"
+                >{{ groupFact(row, "last_block_reason") }}</span
+              >
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column
           v-if="read('can_delete') || read('can_restrict')"
           label="机器人权限"
           min-width="150"
@@ -411,7 +491,7 @@ onMounted(load);
     <el-drawer
       v-model="open"
       :title="`${editing ? '编辑群设置' : '群设置详情'} · #${current.id}`"
-      size="760px"
+      size="min(760px, 100vw)"
       class="group-security-drawer"
       :close-on-click-modal="false"
       :close-on-press-escape="!saving"
@@ -488,6 +568,25 @@ onMounted(load);
               <p>设置允许的内容和搜索前的验证方式。</p>
             </div>
           </div>
+          <el-form-item
+            v-if="read('search_enabled')"
+            label="允许本群搜索"
+            for="group-search-enabled"
+            :error="errors.search_enabled"
+            class="group-switch-item"
+          >
+            <el-switch
+              id="group-search-enabled"
+              v-model="form.search_enabled"
+              :active-value="1"
+              :inactive-value="0"
+              :disabled="!write('search_enabled')"
+              aria-label="允许本群搜索"
+            />
+            <p class="field-help">
+              关闭后仅停止本群关键词搜索与搜索结果按钮，不影响私聊搜索、群管理、欢迎语和新人验证；开启后需具备搜索所需的管理员权限。
+            </p>
+          </el-form-item>
           <el-form-item
             v-if="read('verify_mode')"
             label="本群搜索验证"
@@ -694,6 +793,108 @@ onMounted(load);
               name="lock"
             />删除后不可恢复。无法确认发送者身份时不删除消息，也不触发搜索。
           </p>
+        </section>
+        <section v-if="hasSpamFields" class="group-policy-section">
+          <div class="group-section-heading">
+            <span><IosIcon name="lock" /></span>
+            <div>
+              <h3>垃圾信息自动删除</h3>
+              <p>识别引用引流、联系人广告与任务清单营销，减少群内干扰。</p>
+            </div>
+          </div>
+          <div
+            v-if="read('can_delete') && !current.can_delete"
+            class="group-permission-notice"
+          >
+            <IosIcon name="lock" />
+            <span
+              >请先为机器人授予「删除消息」权限，自动删除规则才能执行。</span
+            >
+          </div>
+          <el-form-item
+            v-if="read('spam_enabled')"
+            label="开启垃圾信息自动删除"
+            for="group-spam-enabled"
+            :error="errors.spam_enabled"
+          >
+            <el-switch
+              id="group-spam-enabled"
+              v-model="form.spam_enabled"
+              :active-value="1"
+              :inactive-value="0"
+              :disabled="!write('spam_enabled')"
+              aria-label="开启垃圾信息自动删除"
+            />
+            <p class="field-help">
+              默认结合消息形式、推广内容与引流特征判断，命中后删除当前消息，不回复搜索结果。群管理员免拦截。
+            </p>
+          </el-form-item>
+          <div
+            v-if="spamSwitches.some((item) => read(item.key))"
+            class="group-switch-list"
+          >
+            <div class="group-spam-heading">
+              <strong>严格拦截选项</strong>
+              <p class="field-help">
+                仅在自动删除开启时生效；开启某项后，该类型的正常消息也会被删除。
+              </p>
+            </div>
+            <template v-for="item in spamSwitches" :key="item.key">
+              <el-form-item
+                v-if="read(item.key)"
+                :label="item.label"
+                :for="`group-${item.key.replaceAll('_', '-')}`"
+                :error="errors[item.key]"
+                class="group-switch-item"
+              >
+                <el-switch
+                  :id="`group-${item.key.replaceAll('_', '-')}`"
+                  v-model="form[item.key]"
+                  :active-value="1"
+                  :inactive-value="0"
+                  :disabled="!write(item.key) || spamControlsInactive"
+                  :aria-label="item.label"
+                />
+                <p class="field-help">{{ item.help }}</p>
+              </el-form-item>
+            </template>
+          </div>
+          <el-form-item
+            v-if="read('spam_keywords')"
+            label="自定义垃圾信息关键词"
+            for="group-spam-keywords"
+            :error="errors.spam_keywords"
+          >
+            <el-input
+              id="group-spam-keywords"
+              v-model="form.spam_keywords"
+              type="textarea"
+              :rows="4"
+              :maxlength="2000"
+              show-word-limit
+              :disabled="!write('spam_keywords') || spamControlsInactive"
+              placeholder="每行一个关键词，2–60 字，最多 50 行"
+            />
+            <p class="field-help">
+              自动删除开启后，命中任一关键词即拦截。建议填写明确的广告短语，避免使用容易误伤正常交流的常见词。
+            </p>
+          </el-form-item>
+          <div
+            v-if="read('last_block_reason') || read('last_blocked_at')"
+            class="group-spam-record"
+          >
+            <strong>最近一次删除</strong>
+            <dl class="group-facts">
+              <template v-if="read('last_block_reason')">
+                <dt>删除原因</dt>
+                <dd>{{ groupFact(current, "last_block_reason") }}</dd>
+              </template>
+              <template v-if="read('last_blocked_at')">
+                <dt>删除时间</dt>
+                <dd>{{ groupFact(current, "last_blocked_at") }}</dd>
+              </template>
+            </dl>
+          </div>
         </section>
         <section v-if="hasJoinFields" class="group-policy-section">
           <div class="group-section-heading">
@@ -1024,6 +1225,22 @@ onMounted(load);
 }
 .group-switch-item:last-child {
   margin-bottom: 0;
+}
+.group-spam-heading {
+  margin-bottom: 20px;
+}
+.group-spam-heading strong,
+.group-spam-record > strong {
+  font-size: 14px;
+  color: var(--ink);
+}
+.group-spam-record {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.group-spam-record > strong {
+  display: block;
+  margin-bottom: 16px;
 }
 .group-policy-note,
 .group-permission-notice {

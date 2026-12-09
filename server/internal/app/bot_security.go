@@ -516,7 +516,7 @@ func validateGroupSettings(input Row) (Row, error) {
 			n, bounds := integer(value), limits[key]
 			valid = regexp.MustCompile(`^\d+$`).MatchString(str(value)) && n >= bounds[0] && n <= bounds[1]
 			value = n
-		case "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages":
+		case "search_enabled", "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies":
 			valid = str(value) == "0" || str(value) == "1"
 			value = integer(value)
 		case "join_verify_mode":
@@ -531,7 +531,7 @@ func validateGroupSettings(input Row) (Row, error) {
 			if err := validateGroupWelcomeTemplate(s); err != nil {
 				return nil, err
 			}
-		case "ad_keywords", "allow_domains":
+		case "ad_keywords", "allow_domains", "spam_keywords":
 			s, ok := value.(string)
 			valid = ok && utf8.RuneCountInString(s) <= 2000
 			lines := []string{}
@@ -579,7 +579,7 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		}
 		keys := []string{}
 		args := []any{}
-		for _, key := range []string{"verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages"} {
+		for _, key := range []string{"search_enabled", "verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
 			if value, ok := values[key]; ok {
 				keys = append(keys, key+"=?")
 				args = append(args, value)
@@ -648,20 +648,25 @@ func (a *App) Membership(ctx context.Context, event Row, botID int64) error {
 		}
 	}
 	if joined && a.RateLimit(fmt.Sprintf("group-welcome:%d:%v", botID, chat["id"]), 1, 300) == nil {
-		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(missing), "reply_markup": a.groupPanelMarkup(ctx, botID, chat)})
+		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": groupSearchWelcome(missing, groupSearchEnabled(group)), "reply_markup": a.groupPanelMarkup(ctx, botID, chat, group)})
 	} else if !joined && groupPresent(member) && boolean(group["search_ready"]) != (len(missing) == 0) {
 		text := groupRightsMessage(strings.Join(missing, "、"))
 		if len(missing) == 0 {
 			text = "✅ 管理员权限已完整授权，群搜索已开启。直接发送关键词即可搜索。"
 		}
-		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": text, "reply_markup": a.groupPanelMarkup(ctx, botID, chat)})
+		if !groupSearchEnabled(group) {
+			text = "本群搜索开关已关闭。权限变化不会自动开启搜索，群管理功能继续生效。"
+		}
+		_, err = a.telegramForBot(ctx, botID, "sendMessage", Row{"chat_id": chat["id"], "text": text, "reply_markup": a.groupPanelMarkup(ctx, botID, chat, group)})
 	}
 	return err
 }
 
-func groupSearchWelcome(missing []string) string {
+func groupSearchWelcome(missing []string, enabled bool) string {
 	text := "已加入本群。\n\n"
-	if len(missing) > 0 {
+	if !enabled {
+		text += "群搜索已关闭。管理员可点击「开启群搜索」恢复；群管理功能继续生效。"
+	} else if len(missing) > 0 {
 		text += groupRightsMessage(strings.Join(missing, "、"))
 	} else {
 		text += "✅ 群搜索已开启。直接发送关键词即可搜索，结果会回复对应消息。"
@@ -763,6 +768,17 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	return a.sendGroupPanel(ctx, catalogMerge(m, Row{"_group_settings_saved": len(changes) > 0}), botID, "home")
 }
 func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
+	return a.moderateGroupContent(ctx, m, botID, false)
+}
+
+// Management commands bypass search length/ad rules so administrators can
+// configure a group. They must still pass the opt-in spam guard; otherwise
+// prepending /update or /add would leave an advertisement visible forever.
+func (a *App) moderateGroupSpam(ctx context.Context, m Row, botID int64) (bool, error) {
+	return a.moderateGroupContent(ctx, m, botID, true)
+}
+
+func (a *App) moderateGroupContent(ctx context.Context, m Row, botID int64, spamOnly bool) (bool, error) {
 	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
 	if chat >= 0 || integer(m["message_id"]) == 0 || user == botID {
 		return false, nil
@@ -774,16 +790,21 @@ func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if group == nil || !groupContentModerationEnabled(group) {
+	if group == nil || spamOnly && !boolean(group["spam_enabled"]) || !spamOnly && !groupContentModerationEnabled(group) {
 		return false, nil
 	}
-	reason := groupMessageReason(m, group)
-	floodReason, err := a.groupFloodReason(botID, chat, user, m, group)
-	if err != nil {
-		return true, err
-	}
-	if reason == "" {
-		reason = floodReason
+	reason := ""
+	if spamOnly {
+		reason = groupSpamReason(m, group)
+	} else {
+		reason = groupMessageReason(m, group)
+		floodReason, err := a.groupFloodReason(botID, chat, user, m, group)
+		if err != nil {
+			return true, err
+		}
+		if reason == "" {
+			reason = floodReason
+		}
 	}
 	if reason == "" {
 		return false, nil
@@ -802,6 +823,6 @@ func (a *App) Moderate(ctx context.Context, m Row, botID int64) (bool, error) {
 		_, _ = a.DB.Exec("UPDATE ts_bot_groups SET last_error=? WHERE id=?", clip(reason+"；删除失败，请检查机器人管理员和删除权限。不会触发搜索。", 255), group["id"])
 		return true, nil
 	}
-	_, err = a.DB.Exec("UPDATE ts_bot_groups SET blocked_count=blocked_count+1,last_error='' WHERE id=?", group["id"])
+	_, err = a.DB.Exec("UPDATE ts_bot_groups SET blocked_count=blocked_count+1,last_block_reason=?,last_blocked_at=?,last_error='' WHERE id=?", clip(reason, 255), time.Now().Unix(), group["id"])
 	return true, err
 }

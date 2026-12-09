@@ -19,11 +19,18 @@ func (a *App) groupPanelButton(chatID int64, text, action, icon string) Row {
 	return a.iconButton(icon, Row{"text": text, "callback_data": groupPanelData(chatID, action)})
 }
 
-func (a *App) groupPanelMarkup(ctx context.Context, botID int64, chat Row) Row {
+func (a *App) groupPanelMarkup(ctx context.Context, botID int64, chat, group Row) Row {
 	id := integer(chat["id"])
 	b := func(text, action, icon string) Row { return a.groupPanelButton(id, text, action, icon) }
+	switchButton := b("关闭群搜索", "set:search_enabled:0", "lock")
+	searchLabel := "立即搜索"
+	if !groupSearchEnabled(group) {
+		switchButton = b("开启群搜索", "set:search_enabled:1", "search")
+		searchLabel = "搜索已关闭"
+	}
 	buttons := [][]Row{
-		{b("立即搜索", "search", "search"), b("管理本群", "home", "settings"), b("重新检查权限", "check", "refresh")},
+		{switchButton},
+		{b(searchLabel, "search", "search"), b("管理本群", "home", "settings"), b("重新检查权限", "check", "refresh")},
 		{b("广告拦截", "ads", "lock"), b("搜索验证", "verify", "search"), b("新人验证", "join", "user")},
 		{b("欢迎设置", "welcome", "group"), b("消息限制", "limits", "file"), b("更新群资料", "update", "refresh")},
 	}
@@ -56,10 +63,12 @@ func (a *App) botGroupStart(ctx context.Context, m Row, botID int64) error {
 		return err
 	}
 	status := "请授权机器人为管理员，再点击「重新检查权限」。"
-	if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
+	if !groupSearchEnabled(group) {
+		status = "群搜索已关闭。管理员可点击「开启群搜索」恢复；群管理功能继续生效。"
+	} else if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
 		status = "群搜索已开启，直接发送关键词即可搜索。"
 	}
-	params := catalogMerge(replyContext(m), Row{"chat_id": chat["id"], "text": "群搜索与安全管理\n\n" + status + "\n支持广告拦截、消息限制、新人验证、欢迎语和资料更新。\n\n邀请机器人入群的人、群主和当前管理员可操作管理按钮。授权时请核对目标群名称。", "reply_markup": a.groupPanelMarkup(ctx, botID, chat), "link_preview_options": Row{"is_disabled": true}})
+	params := catalogMerge(replyContext(m), Row{"chat_id": chat["id"], "text": "群搜索与安全管理\n\n" + status + "\n支持广告拦截、消息限制、新人验证、欢迎语和资料更新。\n\n邀请机器人入群的人、群主和当前管理员可操作管理按钮。授权时请核对目标群名称。", "reply_markup": a.groupPanelMarkup(ctx, botID, chat, group), "link_preview_options": Row{"is_disabled": true}})
 	err = a.sendGroupPanelMessage(ctx, botID, params)
 	return err
 }
@@ -127,7 +136,7 @@ func groupPanelChanges(action string) (Row, string, error) {
 	if len(parts) != 3 || parts[0] != "set" {
 		return nil, "", catalogErr(422, "按钮无效，请重新打开群管理面板。")
 	}
-	pages := map[string]string{"ad_mode": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join"}
+	pages := map[string]string{"search_enabled": "home", "ad_mode": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join"}
 	page := pages[parts[1]]
 	if page == "" {
 		return nil, "", catalogErr(422, "这个设置不能通过当前按钮修改。")
@@ -159,10 +168,7 @@ func (a *App) groupPanelView(ctx context.Context, botID int64, group Row, page s
 		rows = append(rows, line)
 	}
 	title := "本群安全设置"
-	body := "群搜索：等待授权或重新检查权限"
-	if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
-		body = "群搜索：已开启"
-	}
+	body := "群搜索：" + groupSearchStatus(group)
 	adLabels := map[string]string{"off": "已关闭", "links": "链接拦截", "keywords": "关键词拦截", "strict": "链接与关键词"}
 	switch page {
 	case "ads":
@@ -222,8 +228,8 @@ func (a *App) groupPanelView(ctx context.Context, botID int64, group Row, page s
 		title = "词表与域名允许名单"
 		body = "仅匹配自己配置的词表，不自动判断或封禁所谓“骗子”。\n\n设置关键词：\n/adwords 关键词一|关键词二\n清空关键词：/adwords clear\n\n允许特定域名及其子域名：\n/allowdomain example.com|example.org\n清空允许名单：/allowdomain clear\n\n当前词表：\n" + clip(str(group["ad_keywords"]), 500) + "\n\n允许域名：\n" + clip(str(group["allow_domains"]), 500)
 	default:
-		body += "\n广告拦截：" + adLabels[str(group["ad_mode"])] + "\n新人验证：" + securityModeNames[str(group["join_verify_mode"])] + "\n入群欢迎：" + groupPanelState(boolean(group["welcome_enabled"])) + "\n\n请选择需要配置的功能。每次点击都会核实当前管理身份；普通成员不能修改群设置。"
-		rows = rowsOfRows(a.groupPanelMarkup(ctx, botID, Row{"id": id})["inline_keyboard"])
+		body += "\n广告拦截：" + adLabels[str(group["ad_mode"])] + "\n新人验证：" + securityModeNames[str(group["join_verify_mode"])] + "\n入群欢迎：" + groupPanelState(boolean(group["welcome_enabled"])) + "\n\n关闭群搜索后，不再响应本群关键词、翻页或筛选；广告拦截、欢迎、新人验证和群资料更新继续生效。\n请选择需要配置的功能。每次点击都会核实当前管理身份；普通成员不能修改群设置。"
+		rows = rowsOfRows(a.groupPanelMarkup(ctx, botID, Row{"id": id}, group)["inline_keyboard"])
 	}
 	if page != "home" && page != "" {
 		rows = append(rows, []Row{b("返回群管理", "home", "group"), b("刷新状态", page, "refresh")})
@@ -235,7 +241,11 @@ func rowsOfRows(value any) [][]Row {
 	if rows, ok := value.([][]Row); ok {
 		return rows
 	}
-	return nil
+	var rows [][]Row
+	for _, line := range array(value) {
+		rows = append(rows, rowsOf(line))
+	}
+	return rows
 }
 
 func (a *App) sendGroupPanel(ctx context.Context, m Row, botID int64, page string) error {
@@ -300,6 +310,9 @@ func (a *App) groupPanelCallback(ctx context.Context, cb Row, botID int64) error
 		return err
 	}
 	if action == "search" {
+		if err := a.requireGroupSearchEnabled(botID, integer(chat["id"])); err != nil {
+			return err
+		}
 		return a.answerGroupPanel(ctx, cb, botID, "请直接在本群发送关键词，例如：服务器、技术交流。机器人会回复对应的搜索结果。", true)
 	}
 	group, err := a.groupPanelActor(ctx, botID, chat, user)
@@ -318,7 +331,7 @@ func (a *App) groupPanelCallback(ctx context.Context, cb Row, botID int64) error
 		if checkErr != nil {
 			return checkErr
 		}
-		notice = "权限检查通过，可以在群里发送关键词搜索。"
+		notice = "权限检查通过。"
 		if missing != "" {
 			notice = "仍缺少权限：" + missing
 		}
@@ -339,10 +352,20 @@ func (a *App) groupPanelCallback(ctx context.Context, cb Row, botID int64) error
 			return err
 		}
 		notice = "设置已保存。"
+		if enabled, settingSearch := changes["search_enabled"]; settingSearch && boolean(enabled) {
+			if _, err = a.refreshGroupSearchPermissions(ctx, botID, chat); err != nil {
+				return err
+			}
+		}
 	}
 	group, err = one(a.DB, "SELECT * FROM ts_bot_groups WHERE id=?", group["id"])
 	if err != nil || group == nil {
 		return err
+	}
+	if strings.HasPrefix(action, "set:search_enabled:") {
+		notice = "群搜索：" + groupSearchStatus(group)
+	} else if action == "check" && notice == "权限检查通过。" {
+		notice += "群搜索：" + groupSearchStatus(group)
 	}
 	params := catalogMerge(a.groupPanelView(ctx, botID, group, page), Row{"chat_id": chat["id"], "message_id": m["message_id"]})
 	_, err = a.telegramForBot(ctx, botID, "editMessageText", params)

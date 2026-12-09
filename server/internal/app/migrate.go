@@ -23,6 +23,8 @@ const channelAdminRightsMigration = "020_channel_admin_rights"
 const chatMetadataRefreshMigration = "021_chat_metadata_refresh"
 const botTransientCleanupMigration = "022_bot_transient_cleanup"
 const groupControlPanelMigration = "023_group_control_panel"
+const groupSearchToggleMigration = "024_group_search_toggle"
+const groupSpamGuardMigration = "025_group_spam_guard"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
@@ -32,7 +34,7 @@ var (
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")
@@ -112,23 +114,31 @@ func (a *App) applyMigrations(ctx context.Context, conn *sql.Conn, actor int64) 
 			"missing_rights":    "VARCHAR(500) NOT NULL DEFAULT ''",
 		},
 		"ts_bot_groups": {
-			"message_max_chars":        "INT UNSIGNED NOT NULL DEFAULT 0",
-			"message_max_lines":        "INT UNSIGNED NOT NULL DEFAULT 0",
-			"block_link_buttons":       "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"block_repeats":            "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"cleanup_service_messages": "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"block_media":              "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"block_forwards":           "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"join_verify_mode":         "VARCHAR(16) NOT NULL DEFAULT 'off'",
-			"join_timeout_seconds":     "INT UNSIGNED NOT NULL DEFAULT 180",
-			"join_max_attempts":        "TINYINT UNSIGNED NOT NULL DEFAULT 3",
-			"join_failure_action":      "VARCHAR(8) NOT NULL DEFAULT 'mute'",
-			"welcome_enabled":          "TINYINT UNSIGNED NOT NULL DEFAULT 1",
-			"welcome_template":         "VARCHAR(2000) NOT NULL DEFAULT ''",
-			"can_restrict":             "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"search_ready":             "TINYINT UNSIGNED NOT NULL DEFAULT 0",
-			"rights_checked_at":        "BIGINT UNSIGNED NOT NULL DEFAULT 0",
-			"missing_rights":           "VARCHAR(500) NOT NULL DEFAULT ''",
+			"search_enabled":              "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"spam_enabled":                "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"spam_block_contacts":         "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"spam_block_checklists":       "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"spam_block_external_replies": "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"spam_keywords":               "VARCHAR(2000) NOT NULL DEFAULT ''",
+			"last_block_reason":           "VARCHAR(255) NOT NULL DEFAULT ''",
+			"last_blocked_at":             "BIGINT UNSIGNED NOT NULL DEFAULT 0",
+			"message_max_chars":           "INT UNSIGNED NOT NULL DEFAULT 0",
+			"message_max_lines":           "INT UNSIGNED NOT NULL DEFAULT 0",
+			"block_link_buttons":          "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"block_repeats":               "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"cleanup_service_messages":    "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"block_media":                 "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"block_forwards":              "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"join_verify_mode":            "VARCHAR(16) NOT NULL DEFAULT 'off'",
+			"join_timeout_seconds":        "INT UNSIGNED NOT NULL DEFAULT 180",
+			"join_max_attempts":           "TINYINT UNSIGNED NOT NULL DEFAULT 3",
+			"join_failure_action":         "VARCHAR(8) NOT NULL DEFAULT 'mute'",
+			"welcome_enabled":             "TINYINT UNSIGNED NOT NULL DEFAULT 1",
+			"welcome_template":            "VARCHAR(2000) NOT NULL DEFAULT ''",
+			"can_restrict":                "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"search_ready":                "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+			"rights_checked_at":           "BIGINT UNSIGNED NOT NULL DEFAULT 0",
+			"missing_rights":              "VARCHAR(500) NOT NULL DEFAULT ''",
 		},
 	}
 	for table, defs := range columns {

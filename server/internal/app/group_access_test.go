@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,7 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"message_max_chars", "message_max_lines", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "can_restrict"} {
+	for _, field := range []string{"search_enabled", "message_max_chars", "message_max_lines", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords", "last_block_reason", "last_blocked_at", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "can_restrict"} {
 		if err := access.CheckWrite("bot_groups", Row{field: 0}); err == nil {
 			t.Fatal("ungranted group field was writable:", field)
 		}
@@ -85,9 +86,22 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := superAccess.CheckWrite("bot_groups", Row{"search_enabled": 0}); err != nil {
+		t.Fatal("super administrator cannot change group search setting", err)
+	}
+	for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
+		if err := superAccess.CheckWrite("bot_groups", Row{field: 0}); err != nil {
+			t.Fatal("super administrator cannot change spam setting", field, err)
+		}
+	}
 	for _, acc := range []*Access{access, superAccess} {
 		if acc.CheckWrite("resources", Row{"like_count": 1000}) == nil || acc.CheckWrite("bot_groups", Row{"can_restrict": 1}) == nil {
 			t.Fatal("system-derived count or capability became writable")
+		}
+		for _, field := range []string{"last_block_reason", "last_blocked_at"} {
+			if acc.CheckWrite("bot_groups", Row{field: "manual value"}) == nil {
+				t.Fatal("system-derived spam diagnostic became writable", field)
+			}
 		}
 	}
 	// Historical grants for a retired field must neither expose the field nor
@@ -149,7 +163,7 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"message_max_chars": 100}); status != 403 {
 		t.Fatal("HTTP allowed ungranted group field", status)
 	}
-	for _, field := range []string{"message_max_lines", "block_link_buttons", "block_repeats", "cleanup_service_messages"} {
+	for _, field := range []string{"search_enabled", "message_max_lines", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
 		if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{field: 1}); status != 403 {
 			t.Fatal("HTTP allowed ungranted new group rule", field, status)
 		}
@@ -162,14 +176,87 @@ func TestGroupAndRetiredFieldsMySQLFieldAccess(t *testing.T) {
 	if status != 200 || len(items) != 1 || len(items[0]) != 3 || items[0]["join_verify_mode"] != nil {
 		t.Fatal("group response exposed hidden policy fields")
 	}
+	if _, err = a.catalogSaveRole(Row{
+		"name": tag, "status": 1,
+		"permissions": []any{"bot_groups.read", "bot_groups.update", "resources.read", "resources.update"},
+		"fields": Row{
+			"bot_groups": Row{"welcome_template": "write", "message_max_chars": "read", "search_enabled": "write", "spam_enabled": "write", "spam_keywords": "write"},
+			"resources":  Row{"title": "write"},
+		},
+	}, super, integer(role["id"])); err != nil {
+		t.Fatal(err)
+	}
+	if status, data := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"search_enabled": 0}); status != 200 || integer(data["search_enabled"]) != 0 {
+		t.Fatal("HTTP rejected granted group search switch", status, data)
+	}
+	if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"search_enabled": 2}); status != 422 {
+		t.Fatal("HTTP accepted invalid group search setting", status)
+	}
+	disabled, err := one(a.DB, "SELECT search_enabled FROM ts_bot_groups WHERE id=?", group)
+	if err != nil || integer(disabled["search_enabled"]) != 0 {
+		t.Fatal("group search switch did not persist its disabled state", disabled, err)
+	}
+	if status, data := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"spam_enabled": 0, "spam_keywords": "  推广代理\r\n购买账号\n推广代理\n"}); status != 200 || integer(data["spam_enabled"]) != 0 || str(data["spam_keywords"]) != "推广代理\n购买账号" {
+		t.Fatal("HTTP rejected granted spam fields or failed keyword normalization", status, data)
+	}
+	if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{"spam_enabled": 2}); status != 422 {
+		t.Fatal("HTTP accepted invalid spam switch", status)
+	}
+	savedSpam, err := one(a.DB, "SELECT spam_enabled,spam_keywords FROM ts_bot_groups WHERE id=?", group)
+	if err != nil || integer(savedSpam["spam_enabled"]) != 0 || str(savedSpam["spam_keywords"]) != "推广代理\n购买账号" {
+		t.Fatal("spam settings did not persist", savedSpam, err)
+	}
 	for _, id := range []int64{operator, super} {
 		token, csrf := session(id)
 		if status, _ := call(token, csrf, "/admin/api/resources/"+str(resource), Row{"like_count": 999}); status != 403 {
 			t.Fatal("HTTP accepted recommendation count mutation", status)
 		}
+		for _, field := range []string{"last_block_reason", "last_blocked_at"} {
+			if status, _ := call(token, csrf, "/admin/api/bot-groups/"+str(group), Row{field: "manual value"}); status != 403 {
+				t.Fatal("HTTP accepted spam diagnostic mutation", field, status)
+			}
+		}
 	}
 	stored, err := one(a.DB, "SELECT like_count FROM ts_resources WHERE id=?", resource)
 	if err != nil || integer(stored["like_count"]) != 0 {
 		t.Fatal("rejected recommendation count changed the database", err)
+	}
+}
+
+func TestGroupSpamSettingsValidation(t *testing.T) {
+	for _, field := range []string{"spam_enabled", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies"} {
+		for _, value := range []any{0, 1, "0", "1", true, false} {
+			if _, err := validateGroupSettings(Row{field: value}); err != nil {
+				t.Fatal("valid spam switch rejected", field, value, err)
+			}
+		}
+		for _, value := range []any{-1, 2, "true", "1.0", nil} {
+			if _, err := validateGroupSettings(Row{field: value}); err == nil {
+				t.Fatal("invalid spam switch accepted", field, value)
+			}
+		}
+	}
+	normalized, err := validateGroupSettings(Row{"spam_keywords": "  推广代理 \r\n购买账号\n推广代理\n\n"})
+	if err != nil || str(normalized["spam_keywords"]) != "推广代理\n购买账号" {
+		t.Fatal("spam keywords were not trimmed and deduplicated", normalized, err)
+	}
+	fiftyOne := make([]string, 51)
+	for i := range fiftyOne {
+		fiftyOne[i] = "关键词" + str(i)
+	}
+	for _, value := range []any{"单", strings.Repeat("字", 61), strings.Join(fiftyOne, "\n"), strings.Repeat(" ", 2001), 42} {
+		if _, err := validateGroupSettings(Row{"spam_keywords": value}); err == nil {
+			t.Fatal("invalid spam keywords accepted", value)
+		}
+	}
+	for _, value := range []string{"", strings.Repeat("字", 60), strings.Join(fiftyOne[:50], "\n")} {
+		if _, err := validateGroupSettings(Row{"spam_keywords": value}); err != nil {
+			t.Fatal("valid spam keywords rejected", err)
+		}
+	}
+	for _, field := range []string{"last_block_reason", "last_blocked_at"} {
+		if _, err := validateGroupSettings(Row{field: "manual value"}); err == nil {
+			t.Fatal("readonly spam diagnostics accepted as settings", field)
+		}
 	}
 }

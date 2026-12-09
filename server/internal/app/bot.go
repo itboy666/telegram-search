@@ -75,12 +75,31 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 			command = "add"
 		}
 	}
+	if chatID < 0 && (command == "update" || command == "add" || botGroupAdminCommand(command)) {
+		if handled, err := a.moderateGroupSpam(ctx, m, botID); err != nil || handled {
+			return err
+		}
+	}
 	if command == "update" {
 		if u["edited_message"] != nil || !validSender || otherBot ||
 			m["forward_origin"] != nil || m["forward_date"] != nil || m["via_bot"] != nil {
 			return nil
 		}
 		return a.botChatUpdate(ctx, m, botID, arg)
+	}
+	if command == "add" && chatID < 0 {
+		if u["edited_message"] != nil || !validSender || otherBot ||
+			m["forward_origin"] != nil || m["forward_date"] != nil || m["via_bot"] != nil {
+			return nil
+		}
+		err := a.botAddCurrentGroup(ctx, m, botID, arg)
+		var de *DomainError
+		if errors.As(err, &de) {
+			return a.sendGroupPanelMessage(ctx, botID, catalogMerge(replyContext(m), Row{
+				"chat_id": chatID, "text": de.Message, "link_preview_options": Row{"is_disabled": true},
+			}))
+		}
+		return err
 	}
 	if u["edited_message"] == nil && validSender && !otherBot && chatID < 0 && botGroupAdminCommand(command) {
 		// Configuration can be reached by a recorded inviter before admission
@@ -108,6 +127,20 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		}
 		if command == "start" {
 			return a.botGroupStart(ctx, m, botID)
+		}
+		if slices.Contains([]string{"", "search", "discover"}, command) {
+			if err := a.requireGroupSearchEnabled(botID, chatID); err != nil {
+				var de *DomainError
+				if errors.As(err, &de) {
+					// Disabled group search must not respond to ordinary conversation
+					// or apply search-only length limits. Moderation already ran.
+					if command == "" {
+						return nil
+					}
+					return a.securitySend(ctx, m, de.Message)
+				}
+				return err
+			}
 		}
 		if e = a.requireGroupSearchPermissions(ctx, botID, chat); e != nil {
 			var de *DomainError
@@ -185,9 +218,6 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 			view := map[string]string{"account": "home", "wallet": "resume", "ads": "ads", "recharge": "recharge", "cancel": "cancel"}[command]
 			return a.openBotCommerce(ctx, chatID, user, botID, view)
 		case "add":
-			if chatID < 0 {
-				return a.sendText(ctx, chatID, "请私聊机器人发送 /add 链接 提交收录。", replyContext(m))
-			}
 			if arg == "" {
 				return a.botAddPrompt(ctx, chatID)
 			}
@@ -243,6 +273,9 @@ func (a *App) startSearch(ctx context.Context, m Row, keyword, typ string) error
 	from := object(m["from"])
 	chat := integer(object(m["chat"])["id"])
 	if chat < 0 {
+		if e := a.requireGroupSearchEnabled(botID, chat); e != nil {
+			return e
+		}
 		if e := a.requireGroupSearchPermissions(ctx, botID, object(m["chat"])); e != nil {
 			return e
 		}
@@ -438,6 +471,9 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 		chatRow := object(object(cb["message"])["chat"])
 		chat := integer(chatRow["id"])
 		if chat < 0 {
+			if e := a.requireGroupSearchEnabled(botID, chat); e != nil {
+				return e
+			}
 			if e := a.requireGroupSearchPermissions(ctx, botID, chatRow); e != nil {
 				return e
 			}
@@ -484,6 +520,9 @@ func (a *App) botCallback(ctx context.Context, cb Row, botID int64) error {
 		return a.answerCallback(ctx, cb, "该分类已移除，请重新发送关键词搜索。", true)
 	}
 	if integer(s["chat_id"]) < 0 {
+		if e := a.requireGroupSearchEnabled(botID, integer(s["chat_id"])); e != nil {
+			return e
+		}
 		if e := a.requireGroupSearchPermissions(ctx, botID, object(m["chat"])); e != nil {
 			// The update dispatcher displays authorization errors as callback alerts.
 			return e

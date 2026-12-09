@@ -35,13 +35,21 @@ func botGroupAdminCommands() []botCommand {
 
 func botCommandMenus() []botCommandMenu {
 	start := []botCommand{{"start", "开始使用"}}
+	group := []botCommand{
+		{"start", "开始菜单"},
+		{"add", "收录当前群组"},
+		{"update", "更新当前群组"},
+	}
 	menus := make([]botCommandMenu, 0, 8)
 	for _, language := range []string{"", "zh"} {
 		for _, scope := range []string{"default", "all_private_chats", "all_group_chats", "all_chat_administrators"} {
-			// Replace each global scope in the fallback and Chinese-language
-			// menus so Telegram only suggests /start. Other commands remain
-			// manually usable.
-			menus = append(menus, botCommandMenu{Scope: scope, LanguageCode: language, Commands: start})
+			// Keep private navigation compact, while replacing both group
+			// scopes so an old administrator-specific menu cannot hide commands.
+			commands := start
+			if scope == "all_group_chats" || scope == "all_chat_administrators" {
+				commands = group
+			}
+			menus = append(menus, botCommandMenu{Scope: scope, LanguageCode: language, Commands: commands})
 		}
 	}
 	return menus

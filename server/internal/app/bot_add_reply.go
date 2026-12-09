@@ -51,20 +51,30 @@ func (a *App) botSubmitLink(ctx context.Context, m Row, botID, chatID int64, lin
 
 func (a *App) botSendSubmissionReceipt(ctx context.Context, m Row, botID, chatID int64, row Row) error {
 	_, invite := telegramInviteURL(str(row["url"]))
-	params := Row{"parse_mode": "HTML"}
-	if !invite {
-		params = catalogMerge(replyContext(m), params)
+	params := catalogMerge(replyContext(m), Row{"parse_mode": "HTML"})
+	if invite {
+		// Hide a quoted invitation, while keeping a forum group's topic.
+		delete(params, "reply_parameters")
 	}
 	icons := iconCatalog(a.Root)
 	receipt := botSubmissionReceipt(row, invite, icons, true)
-	err := a.botRecordText(ctx, botID, chatID, receipt, params)
+	send := func(text string) error {
+		if chatID < 0 {
+			text = strings.Replace(text, "在「我的 → 我的提交记录」", "私聊机器人，在「我的 → 我的提交记录」", 1)
+			return a.sendGroupPanelMessage(ctx, botID, catalogMerge(params, Row{
+				"chat_id": chatID, "text": text, "link_preview_options": Row{"is_disabled": true},
+			}))
+		}
+		return a.botRecordText(ctx, botID, chatID, text, params)
+	}
+	err := send(receipt)
 	var te *TelegramError
 	if errors.As(err, &te) && te.Code == 400 && strings.Contains(receipt, "<tg-emoji ") {
 		reason := strings.ToLower(te.Description)
 		if strings.Contains(reason, "emoji") || strings.Contains(reason, "parse entities") {
 			// Telegram rejected the message before delivery. Keep the same
 			// receipt and typography, using the icon pack's fallback emoji.
-			return a.botRecordText(ctx, botID, chatID, botSubmissionReceipt(row, invite, icons, false), params)
+			return send(botSubmissionReceipt(row, invite, icons, false))
 		}
 	}
 	return err
