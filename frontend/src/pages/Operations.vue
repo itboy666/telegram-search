@@ -19,6 +19,7 @@ import LoadError from "../components/LoadError.vue";
 import DatabaseUpgrade from "../components/DatabaseUpgrade.vue";
 import BotTokenSettings from "../components/BotTokenSettings.vue";
 import BotSearchSettings from "../components/BotSearchSettings.vue";
+import BotDeliverySettings from "../components/BotDeliverySettings.vue";
 import AdminIdColumn from "../components/AdminIdColumn.vue";
 import AdminListFilter from "../components/AdminListFilter.vue";
 import AdminRowActions from "../components/AdminRowActions.vue";
@@ -32,6 +33,7 @@ const userEditor = ref(false),
   submissionEditor = ref(false),
   editing = ref<Record<string, any>>();
 const busy = ref(false);
+const botDelivery = ref<InstanceType<typeof BotDeliverySettings>>();
 let botRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => clearTimeout(botRefreshTimer));
 const route = useRoute(),
@@ -283,6 +285,10 @@ async function refreshBotAfterSave() {
   clearTimeout(botRefreshTimer);
   if (kind.value === "bot") botRefreshTimer = setTimeout(refresh, 4000);
 }
+async function refreshPage() {
+  await load();
+  if (kind.value === "bot") await botDelivery.value?.refresh(false);
+}
 watch(data, (value) => {
   if (kind.value === "settings" && value) Object.assign(settings, value);
 });
@@ -492,7 +498,7 @@ function reset() {
         v-else-if="kind !== 'settings'"
         :icon="Refresh"
         :loading="loading"
-        @click="load"
+        @click="refreshPage"
         >刷新</el-button
       >
     </div>
@@ -782,7 +788,7 @@ function reset() {
             </div>
             <el-descriptions :column="1" border
               ><el-descriptions-item v-if="read('mode')" label="连接方式"
-                >本地长轮询</el-descriptions-item
+                >{{ data.mode === 'webhook' ? 'Webhook 实时推送' : data.mode === 'long_polling' ? '长轮询' : '等待配置' }}</el-descriptions-item
               ><el-descriptions-item label="Bot ID">{{
                 data.id || "尚未验证"
               }}</el-descriptions-item
@@ -830,6 +836,14 @@ function reset() {
               >
             </div>
           </section>
+          <BotDeliverySettings
+            v-if="read('webhook')"
+            ref="botDelivery"
+            :editable="can('webhook') && write('webhook')"
+            :configured="!!(data.configured || data.token?.configured)"
+            :credential-key="`${data.id || ''}:${data.token?.updated_at || ''}`"
+            @saved="refreshBotAfterSave"
+          />
           <BotSearchSettings
             v-if="read('page_size')"
             :page-size="data.page_size"

@@ -68,6 +68,12 @@ func (a *App) telegramForBot(ctx context.Context, botID int64, method string, pa
 	if a.TelegramCall != nil {
 		return a.TelegramCall(ctx, method, params)
 	}
+	if pinned, ok := ctx.Value(botUpdateCredentialContextKey{}).(botUpdateCredential); ok {
+		if pinned.botID <= 0 || pinned.botID != botID || pinned.token == "" || pinned.version == "" {
+			return nil, errBotUpdateStaleCredential
+		}
+		return a.Telegram(ctx, method, params)
+	}
 	c, err := a.botCredentials()
 	if err != nil {
 		return nil, err

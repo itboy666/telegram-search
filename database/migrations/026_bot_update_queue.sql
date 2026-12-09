@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS ts_bot_update_queue (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+ bot_id BIGINT NOT NULL,
+ update_id BIGINT NOT NULL,
+ credential_version CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ bot_payload MEDIUMTEXT NOT NULL,
+ update_payload MEDIUMTEXT NOT NULL,
+ chat_id BIGINT NOT NULL DEFAULT 0,
+ state VARCHAR(12) NOT NULL DEFAULT 'pending',
+ attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+ not_before BIGINT NOT NULL DEFAULT 0,
+ lease_until BIGINT NOT NULL DEFAULT 0,
+ lease_token CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+ last_error VARCHAR(500) NOT NULL DEFAULT '',
+ created_at DATETIME NOT NULL,
+ updated_at DATETIME NOT NULL,
+ completed_at DATETIME NULL,
+ UNIQUE KEY uq_bot_update(bot_id,update_id),
+ KEY idx_bot_update_pending(bot_id,state,not_before,id),
+ KEY idx_bot_update_chat(bot_id,chat_id,state,id),
+ KEY idx_bot_update_lease(bot_id,state,lease_until,id),
+ KEY idx_bot_update_completed(state,completed_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -59,6 +59,8 @@ func (a *App) RegisterBotAdmin() {
 			}
 		}
 		if token, ok := b["token"]; ok {
+			a.botDeliveryMu.Lock()
+			defer a.botDeliveryMu.Unlock()
 			s := strings.TrimSpace(str(token))
 			if !regexp.MustCompile(`^[1-9]\d{4,19}:[A-Za-z0-9_-]{20,128}$`).MatchString(s) {
 				Fail(w, 422, "请输入完整的 Bot Token。")

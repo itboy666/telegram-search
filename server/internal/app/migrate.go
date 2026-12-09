@@ -25,16 +25,17 @@ const botTransientCleanupMigration = "022_bot_transient_cleanup"
 const groupControlPanelMigration = "023_group_control_panel"
 const groupSearchToggleMigration = "024_group_search_toggle"
 const groupSpamGuardMigration = "025_group_spam_guard"
+const botUpdateQueueMigration = "026_bot_update_queue"
 
 var (
 	versionedMigrationFiles = []string{"005_bot_security.sql", "006_commerce.sql", "007_go_identity.sql", "008_group_management.sql", "009_resource_recommendations.sql", "010_bot_commerce.sql", "011_commerce_proofs.sql", "012_bot_chat_cleanup.sql", "013_installation.sql"}
-	migrationFiles          = append(append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...), resourceSearchMigration+".sql", channelIngestionMigration+".sql", resourceMetadataTagsMigration+".sql", chatMetadataRefreshMigration+".sql", botTransientCleanupMigration+".sql")
+	migrationFiles          = append(append([]string{"001_initial.sql", "002_admin_rbac.sql"}, versionedMigrationFiles...), resourceSearchMigration+".sql", channelIngestionMigration+".sql", resourceMetadataTagsMigration+".sql", chatMetadataRefreshMigration+".sql", botTransientCleanupMigration+".sql", botUpdateQueueMigration+".sql")
 	migrationVersions       = func() []string {
 		versions := []string{"003_bot_search", "004_catalog_identity"}
 		for _, file := range versionedMigrationFiles {
 			versions = append(versions, strings.TrimSuffix(file, ".sql"))
 		}
-		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration)
+		return append(versions, groupWelcomeMigration, groupSearchRightsMigration, resourceSearchMigration, submissionMembersMigration, channelIngestionMigration, resourceMetadataTagsMigration, channelAdminRightsMigration, chatMetadataRefreshMigration, botTransientCleanupMigration, groupControlPanelMigration, groupSearchToggleMigration, groupSpamGuardMigration, botUpdateQueueMigration)
 	}()
 	errMigrationBusy = errors.New("另一个数据库迁移正在运行。")
 	errLegacyCatalog = errors.New("旧版收录表尚未完成链接去重迁移，请先运行原版 app:upgrade-catalog，再迁移 Go。")

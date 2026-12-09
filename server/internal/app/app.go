@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 
@@ -37,6 +38,8 @@ type App struct {
 	HTTP                  *http.Client
 	TelegramCall          func(context.Context, string, Row) (Row, error)
 	TelegramProofDownload func(context.Context, int64, string) ([]byte, error)
+	botDeliveryMu         sync.Mutex
+	botPollingMu          sync.Mutex
 }
 
 var location, _ = time.LoadLocation("Asia/Shanghai")
@@ -320,6 +323,8 @@ func (a *App) Register() {
 	a.registerDatabaseUpgrade()
 	a.RegisterCommerce()
 	a.RegisterBotAdmin()
+	a.RegisterBotDelivery()
+	a.RegisterTelegramWebhook()
 	a.Mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, c := context.WithTimeout(r.Context(), 2*time.Second)
 		defer c()
