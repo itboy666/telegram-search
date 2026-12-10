@@ -128,6 +128,11 @@ func (a *App) handleUpdate(ctx context.Context, u, bot Row) error {
 		if command == "start" {
 			return a.botGroupStart(ctx, m, botID)
 		}
+		if command == "" {
+			if replied, err := a.GroupKeywordReply(ctx, m, botID); err != nil || replied {
+				return err
+			}
+		}
 		if slices.Contains([]string{"", "search", "discover"}, command) {
 			if err := a.requireGroupSearchEnabled(botID, chatID); err != nil {
 				var de *DomainError

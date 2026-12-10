@@ -159,6 +159,11 @@ func (a *App) backfillResourceSearchBatch(ctx context.Context) (int, error) {
 	if _, err = tx.ExecContext(ctx, "UPDATE ts_resource_search_state SET last_resource_id=? WHERE id=1", lastID); err != nil {
 		return 0, err
 	}
+	if len(missing) > 0 {
+		if err = bumpCatalogVersion(tx); err != nil {
+			return 0, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return 0, err
 	}
@@ -238,6 +243,9 @@ func (a *App) backfillResourceMetadataBatch(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE ts_resource_search_state SET last_resource_id=? WHERE id=2", lastID); err != nil {
+		return 0, err
+	}
+	if err = bumpCatalogVersion(tx); err != nil {
 		return 0, err
 	}
 	if err = tx.Commit(); err != nil {

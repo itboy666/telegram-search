@@ -40,6 +40,8 @@ type App struct {
 	TelegramProofDownload func(context.Context, int64, string) ([]byte, error)
 	botDeliveryMu         sync.Mutex
 	botPollingMu          sync.Mutex
+	catalogCacheOnce      sync.Once
+	catalogCache          *catalogCacheState
 }
 
 var location, _ = time.LoadLocation("Asia/Shanghai")
@@ -323,6 +325,8 @@ func (a *App) Register() {
 	a.registerDatabaseUpgrade()
 	a.RegisterCommerce()
 	a.RegisterBotAdmin()
+	a.registerGroupAnnouncements()
+	a.registerGroupAutoReplies()
 	a.RegisterBotDelivery()
 	a.RegisterTelegramWebhook()
 	a.Mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

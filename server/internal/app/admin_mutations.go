@@ -495,8 +495,20 @@ func catalogDeleteSubmission(tx *sql.Tx, row Row, actor int64) error {
 }
 
 func catalogDeleteRecord(tx *sql.Tx, table, module string, id, actor int64) error {
-	if _, err := tx.Exec("DELETE FROM ts_"+table+" WHERE id=?", id); err != nil {
+	result, err := tx.Exec("DELETE FROM ts_"+table+" WHERE id=?", id)
+	if err != nil {
 		return err
+	}
+	if table == "resources" || table == "categories" {
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if deleted > 0 {
+			if err = bumpCatalogVersion(tx); err != nil {
+				return err
+			}
+		}
 	}
 	return catalogAudit(tx, actor, "删除记录", fmt.Sprintf("%s #%d", module, id))
 }

@@ -14,8 +14,11 @@ import (
 	"unicode/utf8"
 )
 
-const groupWelcomeIntro = "🎉 欢迎 {{mention}} 加入「{{chat_title}}」！\n🔍 群里直接发关键词，就能搜索群组/频道"
-const groupDefaultWelcome = groupWelcomeIntro + "\n你是本群第 {{member_count}} 位成员 🎉"
+const groupWelcomeGreeting = "🎉 欢迎 {{mention}} 加入「{{chat_title}}」！"
+const groupWelcomeSearchHint = "\n🔍 群里直接发关键词，就能搜索群组/频道"
+const groupWelcomeCountHint = "\n你是本群第 {{member_count}} 位成员 🎉"
+const groupWelcomeIntro = groupWelcomeGreeting + groupWelcomeSearchHint
+const groupDefaultWelcome = groupWelcomeIntro + groupWelcomeCountHint
 
 var groupWelcomeTags = []string{"user_id", "nickname", "username", "first_name", "last_name", "mention", "chat_id", "chat_title", "chat_username", "member_count", "datetime", "date", "time", "timezone", "bot_username"}
 var groupPermissionFields = []string{"can_send_messages", "can_send_audios", "can_send_documents", "can_send_photos", "can_send_videos", "can_send_video_notes", "can_send_voice_notes", "can_send_polls", "can_send_other_messages", "can_add_web_page_previews", "can_change_info", "can_invite_users", "can_pin_messages", "can_manage_topics"}
@@ -169,7 +172,7 @@ func (a *App) groupIssue(row Row, state, message string) error {
 	return err
 }
 func (a *App) checkGroupCapabilities(ctx context.Context, group, values Row) error {
-	if groupSearchOnlyChange(group, values) || groupSpamBanOnlyDisable(group, values) {
+	if groupSearchOnlyChange(group, values) || groupSpamBanOnlyDisable(group, values) || groupAutomationOnlyChange(group, values) {
 		return nil
 	}
 	merged := catalogMerge(group, values)
@@ -416,6 +419,13 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 	template := str(group["welcome_template"])
 	if !boolean(group["welcome_enabled"]) {
 		template = "{{mention}}，请完成入群验证。"
+	} else if !groupSearchEnabled(group) {
+		if template == "" {
+			template = groupDefaultWelcome
+		}
+		if template == groupDefaultWelcome {
+			template = groupWelcomeGreeting + groupWelcomeCountHint
+		}
 	}
 	var memberCount int64
 	if template == "" || strings.Contains(template, "{{member_count}}") {
@@ -425,6 +435,9 @@ func (a *App) beginGroupJoin(ctx context.Context, chat, user Row, botID, eventAt
 		if countErr == nil {
 			memberCount = integer(count["ok"])
 		}
+	}
+	if template == groupWelcomeGreeting+groupWelcomeCountHint && memberCount <= 0 {
+		template = groupWelcomeGreeting
 	}
 	text := renderGroupWelcome(template, user, chat, bot, memberCount)
 	params := Row{"chat_id": chat["id"], "text": text, "parse_mode": "HTML", "link_preview_options": Row{"is_disabled": true}}

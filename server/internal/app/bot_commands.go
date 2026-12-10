@@ -30,6 +30,8 @@ func botGroupAdminCommands() []botCommand {
 		{"flood", "设置本群防刷屏"},
 		{"media", "设置媒体消息拦截"},
 		{"forwards", "设置转发消息拦截"},
+		{"schedule", "配置本群定时群发"},
+		{"autoreply", "配置本群关键词回复"},
 	}
 }
 
@@ -48,6 +50,9 @@ func botCommandMenus() []botCommandMenu {
 			commands := start
 			if scope == "all_group_chats" || scope == "all_chat_administrators" {
 				commands = group
+			}
+			if scope == "all_chat_administrators" {
+				commands = append(slices.Clone(group), botCommand{"schedule", "配置本群定时群发"}, botCommand{"autoreply", "配置本群关键词回复"})
 			}
 			menus = append(menus, botCommandMenu{Scope: scope, LanguageCode: language, Commands: commands})
 		}

@@ -33,6 +33,7 @@ func (a *App) groupPanelMarkup(ctx context.Context, botID int64, chat, group Row
 		{b(searchLabel, "search", "search"), b("管理本群", "home", "settings"), b("重新检查权限", "check", "refresh")},
 		{b("广告拦截", "ads", "lock"), b("搜索验证", "verify", "search"), b("新人验证", "join", "user")},
 		{b("欢迎设置", "welcome", "group"), b("消息限制", "limits", "file"), b("更新群资料", "update", "refresh")},
+		{b("定时群发", "schedule", "clock"), b("关键词回复", "autoreply", "bot")},
 	}
 	if a.DB == nil {
 		return Row{"inline_keyboard": buttons}
@@ -68,7 +69,7 @@ func (a *App) botGroupStart(ctx context.Context, m Row, botID int64) error {
 	} else if boolean(group["search_ready"]) && str(group["status"]) == "administrator" {
 		status = "群搜索已开启，直接发送关键词即可搜索。"
 	}
-	params := catalogMerge(replyContext(m), Row{"chat_id": chat["id"], "text": "群搜索与安全管理\n\n" + status + "\n支持广告拦截、消息限制、新人验证、欢迎语和资料更新。\n\n邀请机器人入群的人、群主和当前管理员可操作管理按钮。授权时请核对目标群名称。", "reply_markup": a.groupPanelMarkup(ctx, botID, chat, group), "link_preview_options": Row{"is_disabled": true}})
+	params := catalogMerge(replyContext(m), Row{"chat_id": chat["id"], "text": "群搜索与安全管理\n\n" + status + "\n支持广告拦截、新人验证、欢迎语、定时群发和关键词回复。\n\n群主和当前管理员可以配置群管自动化。", "reply_markup": a.groupPanelMarkup(ctx, botID, chat, group), "link_preview_options": Row{"is_disabled": true}})
 	err = a.sendGroupPanelMessage(ctx, botID, params)
 	return err
 }
@@ -97,6 +98,10 @@ func (a *App) answerGroupPanel(ctx context.Context, cb Row, botID int64, text st
 }
 
 func (a *App) groupPanelActor(ctx context.Context, botID int64, chat, user Row) (Row, error) {
+	return a.requireGroupPanelActor(ctx, botID, chat, user, true)
+}
+
+func (a *App) requireGroupPanelActor(ctx context.Context, botID int64, chat, user Row, allowInviter bool) (Row, error) {
 	chatID, userID := integer(chat["id"]), integer(user["id"])
 	if botID <= 0 || chatID >= 0 || userID <= 0 || boolean(user["is_bot"]) || !slices.Contains([]string{"group", "supergroup"}, str(chat["type"])) {
 		return nil, catalogErr(403, "请以个人身份在需要管理的群内操作。")
@@ -109,8 +114,11 @@ func (a *App) groupPanelActor(ctx context.Context, botID int64, chat, user Row) 
 	if err != nil {
 		return nil, catalogErr(403, "暂时无法核实管理身份，请稍后重试。")
 	}
-	inviter := group != nil && integer(group["inviter_id"]) == userID && groupPresent(member)
+	inviter := allowInviter && group != nil && integer(group["inviter_id"]) == userID && groupPresent(member)
 	if !inviter && str(member["status"]) != "administrator" && str(member["status"]) != "creator" {
+		if !allowInviter {
+			return nil, catalogErr(403, "只有群主和当前管理员可以配置群管自动化。")
+		}
 		return nil, catalogErr(403, "只有邀请机器人入群的人、群主和当前管理员可以管理本群。")
 	}
 	if group == nil {
@@ -120,7 +128,7 @@ func (a *App) groupPanelActor(ctx context.Context, botID int64, chat, user Row) 
 }
 
 func groupPanelPage(page string) bool {
-	return slices.Contains([]string{"home", "ads", "banconfirm", "verify", "join", "welcome", "limits", "words"}, page)
+	return slices.Contains([]string{"home", "ads", "banconfirm", "verify", "join", "welcome", "limits", "words", "schedule", "autoreply"}, page)
 }
 
 // Explicit setting values make retries idempotent and prevent stale buttons
@@ -136,7 +144,7 @@ func groupPanelChanges(action string) (Row, string, error) {
 	if len(parts) != 3 || parts[0] != "set" {
 		return nil, "", catalogErr(422, "按钮无效，请重新打开群管理面板。")
 	}
-	pages := map[string]string{"search_enabled": "home", "ad_mode": "ads", "spam_ban_users": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join"}
+	pages := map[string]string{"search_enabled": "home", "ad_mode": "ads", "spam_ban_users": "ads", "block_forwards": "ads", "block_media": "ads", "block_link_buttons": "ads", "block_repeats": "ads", "flood_limit": "ads", "message_max_chars": "limits", "message_max_lines": "limits", "cleanup_service_messages": "welcome", "welcome_enabled": "welcome", "verify_mode": "verify", "join_verify_mode": "join", "announcements_enabled": "schedule", "keyword_replies_enabled": "autoreply"}
 	page := pages[parts[1]]
 	if page == "" {
 		return nil, "", catalogErr(422, "这个设置不能通过当前按钮修改。")
@@ -242,8 +250,25 @@ func (a *App) groupPanelView(ctx context.Context, botID int64, group Row, page s
 	case "words":
 		title = "词表与域名允许名单"
 		body = "仅匹配自己配置的词表，不自动判断或封禁所谓“骗子”。\n\n设置关键词：\n/adwords 关键词一|关键词二\n清空关键词：/adwords clear\n\n允许特定域名及其子域名：\n/allowdomain example.com|example.org\n清空允许名单：/allowdomain clear\n\n当前词表：\n" + clip(str(group["ad_keywords"]), 500) + "\n\n允许域名：\n" + clip(str(group["allow_domains"]), 500)
+	case "schedule":
+		title = "定时群发"
+		body = "定时群发：" + groupPanelState(boolean(group["announcements_enabled"]))
+		if a.DB != nil {
+			if summary, err := a.groupAnnouncementList(group); err == nil {
+				body += fmt.Sprintf("\n已配置 %d 条，额度 %d 条", integer(summary["total"]), integer(summary["limit"]))
+			}
+		}
+		body += "\n\n发送 /schedule 查看任务和管理命令。\n每日发送：/schedule add daily 09:00 | 每日公告 | 公告内容\n间隔发送：/schedule add interval 60 | 温馨提示 | 提示内容\n每日时间使用北京时间，间隔单位为分钟。"
+		setting("定时群发", "announcements_enabled", "开启", "1", "关闭", "0")
+	case "autoreply":
+		title = "关键词自动回复"
+		body = "关键词回复：" + groupPanelState(boolean(group["keyword_replies_enabled"])) +
+			"\n\n默认模糊匹配，消息包含关键词即触发。精准匹配要求整条消息符合关键词。命中后引用原消息回复。\n\n发送 /autoreply 查看规则和管理命令。\n添加：/autoreply add 关键词 | 回复内容\n精准：/autoreply add exact 关键词 | 回复内容"
+		setting("关键词回复", "keyword_replies_enabled", "开启", "1", "关闭", "0")
 	default:
-		body += "\n广告拦截：" + adLabels[str(group["ad_mode"])] + "\n新人验证：" + securityModeNames[str(group["join_verify_mode"])] + "\n入群欢迎：" + groupPanelState(boolean(group["welcome_enabled"])) + "\n\n关闭群搜索后，不再响应本群关键词、翻页或筛选；广告拦截、欢迎、新人验证和群资料更新继续生效。\n请选择需要配置的功能。每次点击都会核实当前管理身份；普通成员不能修改群设置。"
+		body += "\n广告拦截：" + adLabels[str(group["ad_mode"])] + "\n新人验证：" + securityModeNames[str(group["join_verify_mode"])] + "\n入群欢迎：" + groupPanelState(boolean(group["welcome_enabled"])) +
+			"\n定时群发：" + groupPanelState(boolean(group["announcements_enabled"])) + "\n关键词回复：" + groupPanelState(boolean(group["keyword_replies_enabled"])) +
+			"\n\n群搜索关闭后，群管功能仍按各自的设置运行。"
 		rows = rowsOfRows(a.groupPanelMarkup(ctx, botID, Row{"id": id}, group)["inline_keyboard"])
 	}
 	if page != "home" && page != "" {
@@ -330,7 +355,9 @@ func (a *App) groupPanelCallback(ctx context.Context, cb Row, botID int64) error
 		}
 		return a.answerGroupPanel(ctx, cb, botID, "请直接在本群发送关键词，例如：服务器、技术交流。机器人会回复对应的搜索结果。", true)
 	}
-	group, err := a.groupPanelActor(ctx, botID, chat, user)
+	automation := action == "schedule" || action == "autoreply" ||
+		strings.HasPrefix(action, "set:announcements_enabled:") || strings.HasPrefix(action, "set:keyword_replies_enabled:")
+	group, err := a.requireGroupPanelActor(ctx, botID, chat, user, !automation)
 	if err != nil {
 		return err
 	}

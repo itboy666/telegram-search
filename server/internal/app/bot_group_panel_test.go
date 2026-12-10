@@ -45,7 +45,7 @@ func TestGroupPanelRejectsCopiedAndForeignButtons(t *testing.T) {
 func TestGroupPanelButtonsHaveBoundedPayloadsAndExplicitStates(t *testing.T) {
 	a := &App{Root: "../../.."}
 	group := Row{"id": 1, "chat_id": int64(-1001234567890), "title": "测试交流群", "ad_mode": "off", "verify_mode": "inherit", "join_verify_mode": "off"}
-	for _, page := range []string{"home", "ads", "verify", "join", "welcome", "limits", "words"} {
+	for _, page := range []string{"home", "ads", "verify", "join", "welcome", "limits", "words", "schedule", "autoreply"} {
 		view := a.groupPanelView(context.Background(), 100, group, page)
 		buttons := rowsOfRows(object(view["reply_markup"])["inline_keyboard"])
 		if len(buttons) == 0 || str(view["text"]) == "" {

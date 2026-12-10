@@ -71,8 +71,8 @@ func TestRoleValidation(t *testing.T) {
 	}
 }
 func TestPermissionCatalogCompleteness(t *testing.T) {
-	if len(PermissionCatalog) != 18 {
-		t.Fatalf("expected 18 modules, got %d", len(PermissionCatalog))
+	if len(PermissionCatalog) != 20 {
+		t.Fatalf("expected 20 modules, got %d", len(PermissionCatalog))
 	}
 	seen := map[string]bool{}
 	for _, m := range PermissionCatalog {

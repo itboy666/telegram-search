@@ -14,6 +14,7 @@ import { Refresh } from "../lib/icons";
 import IosIcon from "../components/IosIcon.vue";
 import AdminIdColumn from "../components/AdminIdColumn.vue";
 import AdminListFilter from "../components/AdminListFilter.vue";
+import GroupAutomationManager from "../components/GroupAutomationManager.vue";
 import GroupWelcomeEditor from "../components/GroupWelcomeEditor.vue";
 import LoadError from "../components/LoadError.vue";
 
@@ -33,9 +34,16 @@ const errors = ref<Record<string, string>>({});
 const saveError = ref("");
 const errorSummary = ref<HTMLElement>();
 const current = ref<Record<string, any>>({});
+const automationGroup = ref<Record<string, any>>();
+const canManageAutomation = computed(() =>
+  auth.hasPerm(["group_announcements.read", "group_replies.read"]),
+);
 const baseline = ref("");
 const defaults: Record<string, any> = {
   search_enabled: 1,
+  announcements_enabled: 0,
+  keyword_replies_enabled: 0,
+  announcement_limit: null,
   verify_mode: "inherit",
   ad_mode: "off",
   ad_keywords: "",
@@ -144,6 +152,13 @@ const spamFields = [
 const hasMessageFields = computed(() => firstFields.some(read));
 const hasJoinFields = computed(() => joinFields.some(read));
 const hasSpamFields = computed(() => spamFields.some(read));
+const automationSwitches = [
+  { key: "announcements_enabled", label: "定时群发", help: "暂停后保留已配置的发送任务。" },
+  { key: "keyword_replies_enabled", label: "关键词自动回复", help: "消息命中启用的规则时，机器人引用原消息回复。" },
+];
+const hasAutomationFields = computed(() =>
+  read("announcement_limit") || automationSwitches.some(({ key }) => read(key)),
+);
 const spamControlsInactive = computed(
   () => read("spam_enabled") && Number(form.spam_enabled) !== 1,
 );
@@ -316,7 +331,7 @@ onMounted(load);
           <p>
             群搜索需要将机器人设为管理员，并授予删除消息、封禁成员、置顶消息这三项权限；不需要开启其他管理权限。
             群主、当前管理员及仍在群内的机器人邀请人可以使用
-            <code>/groupsettings</code> 配置本群。
+            <code>/groupsettings</code> 配置本群。关闭群搜索后，群管功能仍可使用。
           </p>
         </div>
       </div>
@@ -513,7 +528,7 @@ onMounted(load);
           label="已删除"
           width="95"
         />
-        <el-table-column label="操作" fixed="right" width="140"
+        <el-table-column label="操作" fixed="right" :width="canManageAutomation ? 180 : 140"
           ><template #default="{ row }"
             ><div class="group-actions">
               <el-button link @click="show(row)">查看</el-button
@@ -523,6 +538,13 @@ onMounted(load);
                 type="primary"
                 @click="show(row, true)"
                 >编辑</el-button
+              >
+              <el-button
+                v-if="canManageAutomation"
+                link
+                type="primary"
+                @click="automationGroup = row"
+                >自动化</el-button
               >
             </div></template
           ></el-table-column
@@ -538,6 +560,13 @@ onMounted(load);
         @current-change="load"
       />
     </section>
+    <GroupAutomationManager
+      v-if="automationGroup"
+      :group-id="Number(automationGroup.id)"
+      :group-title="read('title') ? String(automationGroup.title || '') : ''"
+      @closed="automationGroup = undefined"
+      @changed="load"
+    />
     <el-drawer
       v-model="open"
       :title="`${editing ? '编辑群设置' : '群设置详情'} · #${current.id}`"
@@ -562,7 +591,7 @@ onMounted(load);
         </div>
       </div>
       <el-alert
-        v-if="read('search_ready') && Number(current.search_ready) !== 1"
+        v-if="read('search_ready') && Number(current.search_ready) !== 1 && (!read('search_enabled') || Number(current.search_enabled) === 1)"
         title="群搜索暂不可用"
         description="请在 Telegram 群中将机器人设置为管理员，并授予删除消息、封禁成员、置顶消息这三项权限，再点击管理面板的“重新检查权限”。其他管理员权限不需要开启。"
         type="warning"
@@ -610,6 +639,59 @@ onMounted(load);
             </li>
           </ul>
         </div>
+        <section v-if="hasAutomationFields" class="group-policy-section">
+          <div class="group-section-heading">
+            <span><IosIcon name="clock" /></span>
+            <div>
+              <h3>群管自动化</h3>
+              <p>这两项功能可在关闭群搜索时独立运行。</p>
+            </div>
+          </div>
+          <template v-for="item in automationSwitches" :key="item.key">
+            <el-form-item
+              v-if="read(item.key)"
+              :label="item.label"
+              :for="`group-${item.key.replaceAll('_', '-')}`"
+              :error="errors[item.key]"
+              class="group-switch-item"
+            >
+              <el-switch
+                :id="`group-${item.key.replaceAll('_', '-')}`"
+                v-model="form[item.key]"
+                :active-value="1"
+                :inactive-value="0"
+                :disabled="!write(item.key)"
+              />
+              <span class="field-help">{{ item.help }}</span>
+            </el-form-item>
+          </template>
+          <el-form-item
+            v-if="read('announcement_limit')"
+            label="本群定时任务额度"
+            for="group-announcement-limit"
+            :error="errors.announcement_limit"
+          >
+            <el-input-number
+              id="group-announcement-limit"
+              :model-value="form.announcement_limit"
+              :min="0"
+              :max="100"
+              :precision="0"
+              controls-position="right"
+              placeholder="继承全站额度"
+              :disabled="!write('announcement_limit')"
+              @update:model-value="form.announcement_limit = $event ?? null"
+            />
+            <el-button
+              v-if="write('announcement_limit') && form.announcement_limit != null"
+              class="group-inherit-quota"
+              link
+              type="primary"
+              @click="form.announcement_limit = null"
+            >恢复继承</el-button>
+            <span class="field-help">留空使用全站免费额度，0 表示不可新增任务。暂停发送请关闭定时群发。</span>
+          </el-form-item>
+        </section>
         <section v-if="hasMessageFields" class="group-policy-section">
           <div class="group-section-heading">
             <span><IosIcon name="settings" /></span>
@@ -1207,6 +1289,9 @@ onMounted(load);
 .group-actions .el-button + .el-button,
 .group-footer .el-button + .el-button {
   margin-left: 0;
+}
+.group-inherit-quota {
+  margin-left: 12px;
 }
 .group-permission-tags {
   display: flex;

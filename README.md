@@ -141,4 +141,4 @@ STARINDEX_TEST_MYSQL=1 STARINDEX_DB_TEST=1 STARINDEX_AUTH_TEST=1 STARINDEX_BOT_T
 
 跨语言 HTTP 兼容测试仍保留在 `tests/*.php`，仅测试工具使用 PHP，可通过 `STARINDEX_TEST_URL` 指向 Go 服务。新业务测试位于 `server/internal/app/*_test.go`。
 
-当前搜索使用 MySQL LIKE 和有限页码。扩容方案与运行边界见 [Go 架构说明](docs/go-architecture.md)，资金与群安全验收见 [专项说明](docs/go-commerce-security.md)。
+公开搜索使用 MySQL 词项倒排、版本化共享缓存和有限候选快照，字面匹配保留为兼容回退；后台搜索按字段权限独立执行。索引、缓存失效和百万资源测试见 [搜索性能与验收](docs/search-performance.md)。扩容方案与运行边界见 [Go 架构说明](docs/go-architecture.md)，资金与群安全验收见 [专项说明](docs/go-commerce-security.md)。

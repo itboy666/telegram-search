@@ -2,6 +2,7 @@ package app
 
 import (
 	"container/heap"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
@@ -12,6 +13,16 @@ import (
 )
 
 const searchWindowLimit = 5000
+
+type cachedSearchCandidate struct {
+	ID        int64 `json:"id"`
+	Relevance int   `json:"relevance"`
+}
+
+type searchCandidateSet struct {
+	Candidates []cachedSearchCandidate `json:"candidates"`
+	Total      int64                   `json:"total"`
+}
 
 type searchCandidate struct {
 	id        int64
@@ -105,10 +116,9 @@ func (a *App) readSearchSnapshot(token, queryHash string) (Row, error) {
 	return snapshot, nil
 }
 
-func (a *App) searchSnapshotCandidates(keyword, where string, args []any, useIndex bool) (*sql.Rows, bool, error) {
+func searchCandidateStatement(keyword, where string, args []any, useIndex bool) (string, []any, bool) {
 	if keyword == "" {
-		rows, err := a.DB.Query("SELECT r.id,0 FROM ts_resources r WHERE "+where, args...)
-		return rows, false, err
+		return "SELECT r.id,0 AS relevance FROM ts_resources r WHERE " + where, args, false
 	}
 	like := catalogLike(keyword)
 	const phraseScore = `CASE WHEN r.title=? THEN 3000
@@ -120,50 +130,124 @@ func (a *App) searchSnapshotCandidates(keyword, where string, args []any, useInd
 	matchArgs := []any{like, like, like}
 	groups := catalogQuerySearchGroups(keyword)
 	if useIndex && len(groups) > 0 {
-		// A concept matches one of its terms. Every concept must match, and
-		// multiple aliases for a concept only contribute its best weight.
-		terms := make([]string, 0, len(groups))
+		// Intersect single-term posting lists by primary-key joins. Only an
+		// actual alias group needs aggregation; a common Chinese query must
+		// not create a resource x concept GROUP BY intermediate table.
+		joins := make([]string, 0, len(groups))
+		weights := make([]string, 0, len(groups))
 		indexArgs := append([]any{}, phraseArgs...)
 		for i, group := range groups {
-			for _, term := range group {
-				terms = append(terms, "SELECT CAST(? AS BINARY) AS term, ? AS concept")
-				indexArgs = append(indexArgs, term, i)
+			alias := "h" + str(i)
+			weights = append(weights, alias+".weight")
+			if len(group) == 1 {
+				joins = append(joins, "JOIN ts_resource_search_terms "+alias+" ON "+alias+".resource_id=r.id AND "+alias+".term=CAST(? AS BINARY)")
+				indexArgs = append(indexArgs, group[0])
+				continue
 			}
+			marks := make([]string, 0, len(group))
+			for _, term := range group {
+				marks = append(marks, "CAST(? AS BINARY)")
+				indexArgs = append(indexArgs, term)
+			}
+			joins = append(joins, "JOIN (SELECT resource_id,MAX(weight) AS weight FROM ts_resource_search_terms WHERE term IN ("+strings.Join(marks, ",")+") GROUP BY resource_id) "+alias+" ON "+alias+".resource_id=r.id")
 		}
-		indexArgs = append(indexArgs, len(groups))
 		indexArgs = append(indexArgs, args...)
 		indexArgs = append(indexArgs, phraseArgs...)
 		indexArgs = append(indexArgs, args...)
 		indexArgs = append(indexArgs, matchArgs...)
-		rows, err := a.DB.Query(`SELECT r.id, (`+phraseScore+`)+hits.weight
-			FROM (
-				SELECT concepts.resource_id, SUM(concepts.weight) AS weight
-				FROM (
-					SELECT t.resource_id, q.concept, MAX(t.weight) AS weight
-					FROM (`+strings.Join(terms, " UNION ALL ")+`) q
-					JOIN ts_resource_search_terms t ON t.term=q.term
-					GROUP BY t.resource_id, q.concept
-				) concepts
-				GROUP BY concepts.resource_id HAVING COUNT(*)=?
-			) hits JOIN ts_resources r ON r.id=hits.resource_id
-			WHERE `+where+`
+		return `SELECT r.id, (` + phraseScore + `)+` + strings.Join(weights, "+") + ` AS relevance
+			FROM ts_resources r ` + strings.Join(joins, " ") + `
+			WHERE ` + where + `
 			UNION ALL
-			SELECT r.id, `+phraseScore+`
+			SELECT r.id, ` + phraseScore + `
 			FROM ts_resource_search_state s JOIN ts_resources r ON r.id>s.last_resource_id
-			WHERE s.id=1 AND `+where+` AND `+phraseMatch+`
+			WHERE s.id=1 AND ` + where + ` AND ` + phraseMatch + `
 			  AND NOT EXISTS (
 				SELECT 1 FROM ts_resource_search_terms t WHERE t.term=X'' AND t.resource_id=r.id
-			  )`, indexArgs...)
-		if !resourceSearchIndexMissing(err) {
-			return rows, true, err
-		}
+			  )`, indexArgs, true
 	}
 	// The literal path covers inputs outside the bounded index and preserves
 	// search while an existing installation is waiting for the migration.
 	literalArgs := append(phraseArgs, args...)
 	literalArgs = append(literalArgs, matchArgs...)
-	rows, err := a.DB.Query("SELECT r.id, "+phraseScore+" FROM ts_resources r WHERE "+where+" AND "+phraseMatch, literalArgs...)
-	return rows, false, err
+	return "SELECT r.id, " + phraseScore + " AS relevance FROM ts_resources r WHERE " + where + " AND " + phraseMatch, literalArgs, false
+}
+
+func (a *App) loadSearchCandidates(ctx context.Context, conn *sql.Conn, keyword, where string, args []any) (any, error) {
+	// Limit cold-query cost as well as result size. Counts and IDs share a
+	// consistent read view, and the cache generation is never read from a replica.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result := searchCandidateSet{Candidates: []cachedSearchCandidate{}}
+	if keyword == "" {
+		if err = tx.QueryRowContext(ctx, "SELECT /*+ MAX_EXECUTION_TIME(5000) */ COUNT(*) FROM ts_resources r WHERE "+where, args...).Scan(&result.Total); err != nil {
+			return nil, err
+		}
+		// Empty queries take a covering/range index for IDs; never stream the
+		// entire catalog or materialize a million-row window-function result.
+		rows, err := tx.QueryContext(ctx, "SELECT /*+ MAX_EXECUTION_TIME(5000) */ r.id FROM ts_resources r WHERE "+where+" ORDER BY r.id DESC LIMIT ?", append(append([]any{}, args...), searchWindowLimit)...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var candidate cachedSearchCandidate
+			if err = rows.Scan(&candidate.ID); err != nil {
+				break
+			}
+			result.Candidates = append(result.Candidates, candidate)
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		for useIndex := true; ; useIndex = false {
+			statement, bindings, indexed := searchCandidateStatement(keyword, where, args, useIndex)
+			// Ranking/counting stays inside MySQL. Only a bounded candidate pool
+			// crosses the network, even for a keyword matching a million rows.
+			rows, queryErr := tx.QueryContext(ctx, `SELECT /*+ MAX_EXECUTION_TIME(5000) SET_VAR(tmp_table_size=67108864) */ matches.id,matches.relevance,COUNT(*) OVER() AS total
+				FROM (`+statement+`) AS matches
+				ORDER BY matches.relevance DESC,matches.id DESC LIMIT ?`,
+				append(bindings, searchWindowLimit)...)
+			if indexed && resourceSearchIndexMissing(queryErr) {
+				continue
+			}
+			if queryErr != nil {
+				return nil, queryErr
+			}
+			for rows.Next() {
+				var candidate cachedSearchCandidate
+				if err = rows.Scan(&candidate.ID, &candidate.Relevance, &result.Total); err != nil {
+					break
+				}
+				result.Candidates = append(result.Candidates, candidate)
+			}
+			if err == nil {
+				err = rows.Err()
+			}
+			_ = rows.Close()
+			if err != nil {
+				return nil, err
+			}
+			if result.Total > 0 || !indexed {
+				break
+			}
+			// Preserve literal infix and pre-migration search compatibility.
+			// Negative results are cached; a hard deadline bounds cold misses.
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func (a *App) newSearchSnapshot(input Row, where string, args []any, size int64) (Row, string, error) {
@@ -172,41 +256,26 @@ func (a *App) newSearchSnapshot(input Row, where string, args []any, size int64)
 		limit = searchWindowLimit
 	}
 	token := randomHex(24)
-	keyword := strings.TrimSpace(str(input["q"]))
 	candidates := searchCandidateHeap{}
-	total := int64(0)
-	for useIndex := true; ; useIndex = false {
-		rows, indexed, err := a.searchSnapshotCandidates(keyword, where, args, useIndex)
-		if err != nil {
-			return nil, "", err
-		}
-		// Keep the best matching IDs in a bounded heap and count all matches.
-		for rows.Next() {
-			var id int64
-			var relevance int
-			if err = rows.Scan(&id, &relevance); err != nil {
-				break
-			}
-			total++
-			addSearchCandidate(&candidates, limit, searchCandidate{id: id, relevance: relevance, score: searchShuffleScore(token, id)})
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		// Release the connection before a fallback or the snapshot INSERT.
-		_ = rows.Close()
-		if err != nil {
-			return nil, "", err
-		}
-		// A zero-hit index query can miss an infix or a match past the
-		// indexed description budget. In that case use the original phrase.
-		if total > 0 || !indexed {
-			break
-		}
+	queryHash := searchQueryHash(input, size)
+	// Candidate pools have the same fixed capacity regardless of page size.
+	// Snapshot identity still includes page size to reject invalid page tokens.
+	payload, err := a.catalogCachedJSON("candidates:"+searchQueryHash(input, 0), func(ctx context.Context, conn *sql.Conn) (any, error) {
+		return a.loadSearchCandidates(ctx, conn, strings.TrimSpace(str(input["q"])), where, args)
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	var pool searchCandidateSet
+	if err = json.Unmarshal(payload, &pool); err != nil {
+		return nil, "", err
+	}
+	for _, candidate := range pool.Candidates {
+		addSearchCandidate(&candidates, limit, searchCandidate{id: candidate.ID, relevance: candidate.Relevance, score: searchShuffleScore(token, candidate.ID)})
 	}
 	ids := orderedSearchIDs(candidates)
-	snapshot := Row{"query_hash": searchQueryHash(input, size), "candidate_ids": encode(ids), "total": total, "window_total": len(ids), "page_size": size, "created_at": now(), "expires_at": future(2 * time.Hour)}
-	_, err := a.DB.Exec("INSERT INTO ts_search_snapshots(token_hash,query_hash,candidate_ids,total,window_total,page_size,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)", hash(token), snapshot["query_hash"], snapshot["candidate_ids"], total, len(ids), size, snapshot["created_at"], snapshot["expires_at"])
+	snapshot := Row{"query_hash": queryHash, "candidate_ids": encode(ids), "total": pool.Total, "window_total": len(ids), "page_size": size, "created_at": now(), "expires_at": future(2 * time.Hour)}
+	_, err = a.DB.Exec("INSERT INTO ts_search_snapshots(token_hash,query_hash,candidate_ids,total,window_total,page_size,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)", hash(token), snapshot["query_hash"], snapshot["candidate_ids"], pool.Total, len(ids), size, snapshot["created_at"], snapshot["expires_at"])
 	return snapshot, token, err
 }
 
@@ -272,11 +341,13 @@ func (a *App) snapshotSearch(input Row, where string, args []any, page, size int
 	return Row{"items": rows, "total": snapshot["total"], "window_total": window, "page": page, "page_size": size, "total_pages": (window + size - 1) / size, "has_more": page*size < window, "search_token": token, "snapshot_at": snapshot["created_at"], "expires_at": snapshot["expires_at"]}, err
 }
 
-// PurgeSearchSnapshots only removes expired short-lived search state.
+// PurgeSearchSnapshots removes expired short-lived search/cache state in
+// bounded batches; it never touches catalog resources.
 func (a *App) PurgeSearchSnapshots() (int64, error) {
-	res, err := a.DB.Exec("DELETE FROM ts_search_snapshots WHERE expires_at<=? LIMIT 2000", now())
+	count, err := a.purgeCatalogEphemeral(context.Background(), "ts_search_snapshots")
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	_, err = a.PurgeCatalogCache(context.Background())
+	return count, err
 }

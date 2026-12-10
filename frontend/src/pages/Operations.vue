@@ -116,6 +116,7 @@ const settings = reactive<Record<string, string>>({
     submissions_enabled: "0",
     submissions_auto_approve: "0",
     public_api_enabled: "0",
+    group_announcement_free_limit: "5",
   }),
   dialog = ref(false),
   form = reactive<Record<string, any>>({}),
@@ -1082,6 +1083,25 @@ Authorization: Bearer YOUR_API_KEY</pre>
               active-value="1"
               inactive-value="0"
               aria-label="开放搜索 API"
+            />
+          </div>
+        </section>
+        <section v-if="read('group_announcement_free_limit')" class="panel">
+          <div class="panel-heading"><h2>群管自动化</h2></div>
+          <div class="setting-row">
+            <div>
+              <strong>每群免费定时任务额度</strong>
+              <p>继承全站设置的群按此额度创建任务，已停用的任务也计入额度。调整额度会保留现有任务。</p>
+            </div>
+            <el-input-number
+              :model-value="Number(settings.group_announcement_free_limit)"
+              :disabled="!can('update') || !write('group_announcement_free_limit')"
+              :min="0"
+              :max="100"
+              :precision="0"
+              controls-position="right"
+              aria-label="每群免费定时任务额度"
+              @update:model-value="settings.group_announcement_free_limit = $event == null ? '' : String($event)"
             />
           </div>
         </section>

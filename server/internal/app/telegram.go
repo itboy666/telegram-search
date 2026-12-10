@@ -286,6 +286,16 @@ func (a *App) RunBot(ctx context.Context) error {
 		stopGroups()
 		<-groupDone
 	}()
+	announcementCtx, stopAnnouncements := context.WithCancel(ctx)
+	announcementDone := make(chan struct{})
+	go func() {
+		defer close(announcementDone)
+		a.runGroupAnnouncements(announcementCtx)
+	}()
+	defer func() {
+		stopAnnouncements()
+		<-announcementDone
+	}()
 	channelCtx, stopChannels := context.WithCancel(ctx)
 	channelDone := make(chan struct{})
 	go func() {

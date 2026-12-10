@@ -40,8 +40,15 @@ func TestBotCommandMenusSeparateChatRoles(t *testing.T) {
 			scopeKey := scope + ":" + language
 			commands := scopes[scopeKey]
 			if scope == "all_group_chats" || scope == "all_chat_administrators" {
-				if len(commands) != 3 || commands["start"] != "开始菜单" || commands["add"] != "收录当前群组" || commands["update"] != "更新当前群组" {
-					t.Fatalf("Telegram group scope %q must show start/add/update: %#v", scopeKey, commands)
+				want := 3
+				if scope == "all_chat_administrators" {
+					want = 5
+					if commands["schedule"] == "" || commands["autoreply"] == "" {
+						t.Fatalf("group admins lack automation commands: %#v", commands)
+					}
+				}
+				if len(commands) != want || commands["start"] != "开始菜单" || commands["add"] != "收录当前群组" || commands["update"] != "更新当前群组" {
+					t.Fatalf("incorrect Telegram group scope %q: %#v", scopeKey, commands)
 				}
 			} else if len(commands) != 1 || commands["start"] != "开始使用" {
 				t.Fatalf("Telegram private/default scope %q must show only /start: %#v", scopeKey, commands)

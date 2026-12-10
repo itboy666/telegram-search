@@ -261,6 +261,13 @@ func (a *App) registerAdminCatalog() {
 					}
 					text = fmt.Sprint(flag)
 				}
+				if k == settingGroupAnnouncementFreeLimit {
+					limit, limitErr := parseGroupAnnouncementLimit(v)
+					if limitErr != nil {
+						return nil, limitErr
+					}
+					text = str(limit)
+				}
 				if k == settingSubmissionsAutoApprove {
 					if text == "1" {
 						detail += "；自动审核收录：开启"
@@ -353,6 +360,9 @@ func (a *App) registerAdminCatalog() {
 }
 func (a *App) catalogDashboard(access *Access) (Row, error) {
 	out := Row{"updated_at": now()}
+	if catalogReadable(access, "dashboard", "search_cache") {
+		out["search_cache"] = a.catalogCacheMetrics()
+	}
 	if catalogReadable(access, "dashboard", "stats") {
 		stats := Row{}
 		for key, statement := range map[string]string{"resources": "SELECT COUNT(*) AS total FROM ts_resources WHERE status='published'", "searches_today": "SELECT COUNT(*) AS total FROM ts_search_logs WHERE created_at>=CURDATE()", "pending": "SELECT COUNT(*) AS total FROM ts_submissions WHERE status='pending'", "users": "SELECT COUNT(*) AS total FROM ts_users"} {

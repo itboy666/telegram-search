@@ -516,9 +516,15 @@ func validateGroupSettings(input Row) (Row, error) {
 			n, bounds := integer(value), limits[key]
 			valid = regexp.MustCompile(`^\d+$`).MatchString(str(value)) && n >= bounds[0] && n <= bounds[1]
 			value = n
-		case "search_enabled", "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies":
+		case "search_enabled", "welcome_enabled", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "announcements_enabled", "keyword_replies_enabled":
 			valid = str(value) == "0" || str(value) == "1"
 			value = integer(value)
+		case "announcement_limit":
+			if value != nil {
+				limit, err := parseGroupAnnouncementLimit(value)
+				valid = err == nil
+				value = limit
+			}
 		case "join_verify_mode":
 			valid = securityModeNames[str(value)] != ""
 		case "join_failure_action":
@@ -570,7 +576,7 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		return nil, err
 	}
 	return cTx(a, func(tx *sql.Tx) (Row, error) {
-		r, e := cOne(tx, "SELECT id FROM ts_bot_groups WHERE id=? FOR UPDATE", id)
+		r, e := cOne(tx, "SELECT id,announcements_enabled FROM ts_bot_groups WHERE id=? FOR UPDATE", id)
 		if e != nil {
 			return nil, e
 		}
@@ -579,7 +585,7 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		}
 		keys := []string{}
 		args := []any{}
-		for _, key := range []string{"search_enabled", "verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords"} {
+		for _, key := range []string{"search_enabled", "verify_mode", "ad_mode", "ad_keywords", "allow_domains", "flood_limit", "message_max_chars", "message_max_lines", "join_verify_mode", "join_timeout_seconds", "join_max_attempts", "join_failure_action", "welcome_enabled", "welcome_template", "block_media", "block_forwards", "block_link_buttons", "block_repeats", "cleanup_service_messages", "spam_enabled", "spam_ban_users", "spam_block_contacts", "spam_block_checklists", "spam_block_external_replies", "spam_keywords", "announcements_enabled", "keyword_replies_enabled", "announcement_limit"} {
 			if value, ok := values[key]; ok {
 				keys = append(keys, key+"=?")
 				args = append(args, value)
@@ -593,6 +599,11 @@ func (a *App) saveGroupSettings(id int64, input Row, adminID, telegramUID int64)
 		args = append(args, actor, now(), id)
 		if _, e = tx.Exec("UPDATE ts_bot_groups SET "+strings.Join(keys, ",")+" WHERE id=?", args...); e != nil {
 			return nil, e
+		}
+		if flag, exists := values["announcements_enabled"]; exists && boolean(flag) != boolean(r["announcements_enabled"]) {
+			if e = groupAnnouncementSetGroupEnabled(tx, id, boolean(flag)); e != nil {
+				return nil, e
+			}
 		}
 		if e = cAudit(tx, adminID, "更新机器人群设置", fmt.Sprintf("群记录 #%d；Telegram 管理员 %d", id, telegramUID)); e != nil {
 			return nil, e
@@ -671,7 +682,7 @@ func groupSearchWelcome(missing []string, enabled bool) string {
 	} else {
 		text += "✅ 群搜索已开启。直接发送关键词即可搜索，结果会回复对应消息。"
 	}
-	return text + "\n\n群管理员可配置搜索验证、新人验证、消息限制、入群欢迎、广告拦截和防刷屏。"
+	return text + "\n\n群管理员可配置搜索验证、新人验证、消息限制、入群欢迎、广告拦截、防刷屏、定时群发和关键词回复。"
 }
 func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, argument string) error {
 	chat, user := integer(object(m["chat"])["id"]), integer(object(m["from"])["id"])
@@ -684,6 +695,16 @@ func (a *App) GroupCommand(ctx context.Context, m Row, botID int64, command, arg
 	// Anonymous sender identities cannot be proven to be the human invoking a setting.
 	if len(object(m["sender_chat"])) > 0 {
 		return catalogErr(403, "请使用个人身份发送群管理命令。")
+	}
+	switch command {
+	case "schedule", "autoreply":
+		if m["forward_origin"] != nil || m["forward_date"] != nil || m["via_bot"] != nil {
+			return nil
+		}
+		if command == "schedule" {
+			return a.groupAnnouncementCommand(ctx, m, botID, argument)
+		}
+		return a.groupAutoReplyCommand(ctx, m, botID, argument)
 	}
 	row, err := one(a.DB, "SELECT * FROM ts_bot_groups WHERE bot_id=? AND chat_id=?", botID, chat)
 	if err != nil {

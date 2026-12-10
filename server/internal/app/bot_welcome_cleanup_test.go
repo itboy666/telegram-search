@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -172,6 +173,28 @@ func TestBotWelcomeCleanupPreservesVerificationMySQL(t *testing.T) {
 	join, err := one(f.a.DB, "SELECT state,welcome_message_id FROM ts_bot_join_challenges WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"])
 	if err != nil || str(join["state"]) != "pending" || integer(join["welcome_message_id"]) != 901 {
 		t.Fatal("verification state changed", join, err)
+	}
+}
+
+func TestBotWelcomeWithSearchDisabledMySQL(t *testing.T) {
+	f := newWelcomeCleanupFixture(t)
+	if _, err := f.a.DB.Exec("UPDATE ts_bot_groups SET search_enabled=0 WHERE bot_id=? AND chat_id=?", f.bot["id"], f.chat["id"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.join(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.calls {
+		if str(call["method"]) != "sendMessage" {
+			continue
+		}
+		text := str(object(call["params"])["text"])
+		if !strings.Contains(text, "欢迎") || strings.Contains(text, "关键词") || !strings.Contains(text, "572") {
+			t.Fatal("search-disabled group welcome is misleading or missing member count", text)
+		}
+	}
+	if f.count("sendMessage") != 1 {
+		t.Fatal("search-disabled group lost its welcome")
 	}
 }
 

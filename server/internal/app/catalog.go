@@ -156,6 +156,11 @@ func catalogInsert(db catalogExecutor, table string, data Row) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	if table == "resources" || table == "categories" {
+		if err = bumpCatalogVersion(db); err != nil {
+			return 0, err
+		}
+	}
 	return res.LastInsertId()
 }
 func catalogUpdate(db catalogExecutor, table string, id int64, data Row) error {
@@ -174,8 +179,20 @@ func catalogUpdate(db catalogExecutor, table string, id int64, data Row) error {
 		args = append(args, data[k])
 	}
 	args = append(args, id)
-	_, err := db.Exec("UPDATE ts_"+table+" SET "+strings.Join(sets, ",")+" WHERE id=?", args...)
-	return err
+	result, err := db.Exec("UPDATE ts_"+table+" SET "+strings.Join(sets, ",")+" WHERE id=?", args...)
+	if err != nil {
+		return err
+	}
+	if table == "resources" || table == "categories" {
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if changed > 0 {
+			return bumpCatalogVersion(db)
+		}
+	}
+	return nil
 }
 func catalogAudit(db catalogExecutor, actor int64, action, detail string) error {
 	var who any = actor
@@ -228,17 +245,19 @@ const settingSubmissionsAutoApprove = "submissions_auto_approve"
 
 func (a *App) Settings() Row {
 	out := Row{
-		"site_name":                   "星索",
-		"site_description":            "发现值得收藏的 Telegram 资源",
-		"seo_title":                   "",
-		"seo_description":             "",
-		"seo_keywords":                "",
-		"public_api_enabled":          "0",
-		"submissions_enabled":         "1",
-		settingSubmissionsAutoApprove: "0",
+		"site_name":                       "星索",
+		"site_description":                "发现值得收藏的 Telegram 资源",
+		"seo_title":                       "",
+		"seo_description":                 "",
+		"seo_keywords":                    "",
+		"public_api_enabled":              "0",
+		"submissions_enabled":             "1",
+		settingSubmissionsAutoApprove:     "0",
+		settingGroupAnnouncementFreeLimit: str(defaultGroupAnnouncementFreeLimit),
 	}
 	rows, err := query(a.DB, `SELECT name,value FROM ts_settings
-		WHERE name IN ('site_name','site_description','seo_title','seo_description','seo_keywords','public_api_enabled','submissions_enabled',?)`, settingSubmissionsAutoApprove)
+		WHERE name IN ('site_name','site_description','seo_title','seo_description','seo_keywords','public_api_enabled','submissions_enabled',?,?)`,
+		settingSubmissionsAutoApprove, settingGroupAnnouncementFreeLimit)
 	if err == nil {
 		for _, r := range rows {
 			out[str(r["name"])] = r["value"]

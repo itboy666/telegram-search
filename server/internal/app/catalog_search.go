@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -73,16 +75,13 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		// must not bypass field-level restrictions on URL visibility.
 		return nil, catalogErr(422, "请选择有效的资源类型。")
 	}
-	// All catalog writes normalize public Telegram messages to this URL shape.
-	// A post can be text, video, audio or a file; its media type is not its scope.
-	const postURL = `^https://t[.]me/[A-Za-z0-9_]{4,32}/[1-9][0-9]*$`
+	// The generated scope column is maintained by MySQL on every URL write.
+	// Filtering it avoids evaluating a URL regexp on every candidate.
 	switch kind {
 	case botSearchCommunities:
-		where = append(where, "r.type IN ('group','channel')", "r.url NOT REGEXP ?")
-		args = append(args, postURL)
+		where = append(where, "r.type IN ('group','channel')", "r.is_post=0")
 	case botSearchPosts:
-		where = append(where, "r.url REGEXP ?")
-		args = append(args, postURL)
+		where = append(where, "r.is_post=1")
 	case "":
 		// Website and API retain the full catalog; Bot excludes websites.
 	default:
@@ -122,6 +121,7 @@ func (a *App) catalogSearch(input Row, source string, access *Access) (Row, erro
 		}
 		for _, row := range rowsOf(result["items"]) {
 			delete(row, "url_hash")
+			delete(row, "is_post")
 			delete(row, "like_count")
 			row["type_label"] = ResourceTypes[str(row["type"])]
 			row["source_attribution"] = catalogAttribution(str(row["source"]))
@@ -191,8 +191,17 @@ func (a *App) RegisterCatalog() {
 	a.Handle("GET /api/public/config", "", "", false, func(w http.ResponseWriter, r *http.Request, _ *Identity) {
 		s := a.Settings()
 		bot := a.PublicTelegram()
-		count, err := one(a.DB, "SELECT COUNT(*) AS total FROM ts_resources WHERE status='published'")
+		payload, err := a.catalogCachedJSON("published-count", func(ctx context.Context, conn *sql.Conn) (any, error) {
+			var count int64
+			err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM ts_resources WHERE status='published'").Scan(&count)
+			return count, err
+		})
 		if err != nil {
+			catalogReply(w, nil, err)
+			return
+		}
+		var count int64
+		if err = json.Unmarshal(payload, &count); err != nil {
 			catalogReply(w, nil, err)
 			return
 		}
@@ -200,11 +209,46 @@ func (a *App) RegisterCatalog() {
 			"site_name": s["site_name"], "site_description": s["site_description"],
 			"seo_title": s["seo_title"], "seo_description": s["seo_description"], "seo_keywords": s["seo_keywords"],
 			"submissions_enabled": s["submissions_enabled"], "bot_username": bot["username"],
-			"telegram": bot, "types": ResourceTypes, "resource_count": count["total"],
+			"telegram": bot, "types": ResourceTypes, "resource_count": count,
 		})
 	})
 	a.Handle("GET /api/public/categories", "", "", false, func(w http.ResponseWriter, r *http.Request, _ *Identity) {
-		rows, err := query(a.DB, "SELECT * FROM ts_categories ORDER BY sort_order,id")
+		payload, err := a.catalogCachedJSON("categories", func(ctx context.Context, conn *sql.Conn) (any, error) {
+			rs, err := conn.QueryContext(ctx, "SELECT * FROM ts_categories ORDER BY sort_order,id")
+			if err != nil {
+				return nil, err
+			}
+			defer rs.Close()
+			columns, err := rs.Columns()
+			if err != nil {
+				return nil, err
+			}
+			rows := []Row{}
+			for rs.Next() {
+				values := make([]any, len(columns))
+				ptrs := make([]any, len(values))
+				for i := range values {
+					ptrs[i] = &values[i]
+				}
+				if err := rs.Scan(ptrs...); err != nil {
+					return nil, err
+				}
+				row := Row{}
+				for i, name := range columns {
+					value := values[i]
+					if b, ok := value.([]byte); ok {
+						value = string(b)
+					}
+					row[name] = value
+				}
+				rows = append(rows, row)
+			}
+			return rows, rs.Err()
+		})
+		var rows []Row
+		if err == nil {
+			err = json.Unmarshal(payload, &rows)
+		}
 		catalogReply(w, rows, err)
 	})
 	a.Handle("GET /api/public/search", "", "", false, func(w http.ResponseWriter, r *http.Request, _ *Identity) {
@@ -225,6 +269,7 @@ func (a *App) RegisterCatalog() {
 		}
 		if row != nil {
 			delete(row, "url_hash")
+			delete(row, "is_post")
 			delete(row, "like_count")
 			row["source_attribution"] = catalogAttribution(str(row["source"]))
 		}

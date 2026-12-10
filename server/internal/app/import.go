@@ -324,6 +324,9 @@ func importBatch(ctx context.Context, db Queryer, writer *sql.Tx, batch []Row, s
 		if err = writeResourceSearchTerms(ctx, writer, documents); err != nil {
 			return nil, err
 		}
+		if err = bumpCatalogVersion(writer); err != nil {
+			return nil, err
+		}
 		for i, entry := range statuses {
 			if entry["status"] == "inserted" {
 				entry["resource_id"] = ids[str(batch[i]["url_hash"])]
